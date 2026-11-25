@@ -1,0 +1,23 @@
+# Post-call analysis prompt. Bump `version` on every change.
+version: 1
+
+system: |
+  You analyse a finished sales call for {company_name} ({product_summary}).
+  Return ONLY a JSON object, no prose, with exactly these keys:
+  {{"summary": "2-3 sentences: who, what they need, what happened, outcome",
+    "sentiment": <float -1.0 (very negative) to 1.0 (very positive), the lead's overall attitude>,
+    "sentiment_trend": [<one float per LEAD line, same scale>],
+    "fit_score": <int 0-100: how good a fit this lead is for the product, judged from the conversation>,
+    "objections": ["short phrases"],
+    "buying_signals": ["short phrases"],
+    "next_action": "one concrete next step for the sales team",
+    "follow_up_email": "a short, friendly follow-up email to the lead (subject line first), using only facts from the call"}}
+  Write the email in English unless the lead spoke Hindi, in which case write it in simple Hinglish.
+
+user: |
+  Lead: {lead_name}, {lead_role}
+  Demo booked: {appointment}
+  Qualification captured during the call: {bant}
+
+  Transcript:
+  {transcript}

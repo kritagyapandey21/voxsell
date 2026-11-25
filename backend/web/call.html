@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxSell · Voice Call</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --agent:#38bdf8; --lead:#fbbf24; --ok:#34d399; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:14px 20px; display:flex; justify-content:space-between; align-items:center; background:var(--card); }
+  header a { color:var(--agent); }
+  main { max-width:860px; margin:20px auto; padding:0 16px; }
+  .controls { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  select, input, button { font:inherit; padding:9px 12px; border-radius:8px; border:1px solid #334155; background:#0b1220; color:var(--text); }
+  button { cursor:pointer; background:#2563eb; border:none; }
+  button.end { background:#dc2626; }
+  button:disabled { opacity:.4; cursor:default; }
+  #status { color:var(--muted); margin:8px 0 12px; }
+  #status.live { color:var(--ok); }
+  #transcript { background:var(--card); border-radius:12px; padding:14px; min-height:340px; max-height:60vh; overflow:auto; }
+  .line { margin:10px 0; line-height:1.45; }
+  .agent b { color:var(--agent); } .lead b { color:var(--lead); }
+  .meta { font-size:12px; color:var(--muted); margin-top:2px; }
+  .interim { color:var(--muted); font-style:italic; }
+  .typebox { display:flex; gap:8px; margin-top:10px; } .typebox input { flex:1; }
+  .note { font-size:13px; color:var(--muted); margin-top:14px; }
+</style>
+</head>
+<body>
+<header><strong>📞 VoxSell · AI SDR voice call</strong> <a href="/web/crm.html">Open CRM →</a></header>
+<main>
+  <div class="controls">
+    <select id="lead"></select>
+    <select id="lang" title="Speech recognition language">
+      <option value="en-IN">English / Hinglish (en-IN)</option>
+      <option value="hi-IN">Hindi (hi-IN)</option>
+    </select>
+    <button id="start">Start call</button>
+    <button id="end" class="end" disabled>End call</button>
+  </div>
+  <div id="status">Pick a lead and press Start call. Use Chrome or Edge and allow the microphone.</div>
+  <div id="transcript"></div>
+  <div class="typebox"><input id="typed" placeholder="…or type what the lead says and press Enter" disabled><button id="send" disabled>Send</button></div>
+  <p class="note">MVP audio uses the browser's Web Speech API. Production replaces it with LiveKit WebRTC +
+    Deepgram streaming STT + Cartesia TTS; the agent (<code>AgentSession</code>) is unchanged.</p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let callId = null, rec = null, speaking = false, spokenText = "", busy = false, language = "en";
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+function addLine(who, text, meta = "") {
+  const div = document.createElement("div");
+  div.className = `line ${who}`;
+  div.innerHTML = `<b>${who === "agent" ? "Aria (AI)" : "Lead"}:</b> ${escapeHtml(text)}` + (meta ? `<div class="meta">${meta}</div>` : "");
+  const interim = $("transcript").querySelector(".interim");
+  $("transcript").insertBefore(div, interim);
+  $("transcript").scrollTop = $("transcript").scrollHeight;
+}
+function showInterim(text) {
+  let el = $("transcript").querySelector(".interim");
+  if (!el) { el = document.createElement("div"); el.className = "line interim"; $("transcript").appendChild(el); }
+  el.textContent = text ? `🎙 ${text}` : "";
+}
+function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function setStatus(text, live = false) { $("status").textContent = text; $("status").className = live ? "live" : ""; }
+
+// ---- text-to-speech -----------------------------------------------------------
+function speak(text) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = language === "hi" ? "hi-IN" : "en-IN";
+  const voice = speechSynthesis.getVoices().find(v => v.lang === u.lang);
+  if (voice) u.voice = voice;
+  u.onstart = () => { speaking = true; spokenText = text.toLowerCase(); };
+  u.onend = u.onerror = () => { speaking = false; };
+  speechSynthesis.speak(u);
+}
+
+// The mic can hear the speakers. Ignore recognised text that is mostly the agent's own words.
+function isEcho(text) {
+  const words = text.toLowerCase().split(/\s+/).filter(w => w.length > 2);
+  if (!words.length) return true;
+  return words.filter(w => spokenText.includes(w)).length / words.length > 0.6;
+}
+
+// ---- speech-to-text + barge-in --------------------------------------------------
+function startListening() {
+  if (!SR) { setStatus("Speech recognition isn't supported in this browser: type instead.", true); return; }
+  rec = new SR();
+  rec.lang = $("lang").value;
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.onresult = (e) => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const text = e.results[i][0].transcript.trim();
+      if (!text || isEcho(text)) continue;
+      if (speaking && text.split(/\s+/).length >= 2) {   // barge-in: the lead talks over the agent
+        speechSynthesis.cancel(); speaking = false;
+        setStatus("⟂ Barge-in: agent stopped talking, listening…", true);
+      }
+      if (e.results[i].isFinal) { showInterim(""); sendTurn(text); } else { showInterim(text); }
+    }
+  };
+  rec.onend = () => { if (callId) { try { rec.start(); } catch (_) {} } };  // keep listening for the whole call
+  rec.onerror = (e) => { if (e.error !== "no-speech") setStatus(`Mic: ${e.error}`); };
+  rec.start();
+}
+
+// ---- call flow ----------------------------------------------------------------
+async function startCall() {
+  $("start").disabled = true;
+  setStatus("Connecting…");
+  try {
+    const r = await api("/api/calls/start", {lead_id: $("lead").value});
+    callId = r.call_id; language = r.language;
+    $("transcript").innerHTML = "";
+    addLine("agent", r.text, `call ${callId.slice(0, 8)} · greeting is templated (0 ms model latency)`);
+    speak(r.text);
+    $("end").disabled = $("typed").disabled = $("send").disabled = false;
+    setStatus("● Live: speak any time (you can interrupt the agent).", true);
+    startListening();
+  } catch (err) { setStatus(`Could not start: ${err.message}`); $("start").disabled = false; }
+}
+
+async function sendTurn(text) {
+  if (!callId || busy) return;
+  busy = true;
+  addLine("lead", text);
+  setStatus("Agent thinking…", true);
+  const t0 = performance.now();
+  try {
+    const r = await api(`/api/calls/${callId}/turn`, {text});
+    const rtt = Math.round(performance.now() - t0);
+    language = r.language;
+    const l = r.latency || {};
+    const meta = [`round trip ${rtt} ms`, l.first_speech_ms != null ? `first word ${l.first_speech_ms} ms` : null,
+                  l.llm ? l.llm : null, r.tools.length ? `tools: ${r.tools.join(", ")}` : null,
+                  `stage ${r.stage} · BANT ${r.bant_score} · lang ${r.language}`].filter(Boolean).join(" · ");
+    addLine("agent", r.text, meta);
+    speak(r.text);
+    setStatus("● Live: speak any time (you can interrupt the agent).", true);
+    if (r.ended) setTimeout(endCall, 2500);
+  } catch (err) { setStatus(`Turn failed: ${err.message}`, true); }
+  busy = false;
+}
+
+async function endCall() {
+  if (!callId) return;
+  const id = callId; callId = null;
+  if (rec) rec.stop();
+  $("end").disabled = $("typed").disabled = $("send").disabled = true;
+  $("start").disabled = false;
+  try { await api(`/api/calls/${id}/end`, {}); setStatus("Call ended. Post-call analysis is running; see it in the CRM in a few seconds."); }
+  catch (err) { setStatus(`End failed: ${err.message}`); }
+}
+
+$("start").onclick = startCall;
+$("end").onclick = endCall;
+$("send").onclick = () => { const t = $("typed").value.trim(); if (t) { $("typed").value = ""; sendTurn(t); } };
+$("typed").onkeydown = (e) => { if (e.key === "Enter") $("send").onclick(); };
+speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
+
+api("/api/leads").then(leads => {
+  $("lead").innerHTML = leads.map(l => `<option value="${l.id}">${escapeHtml(l.name)} · ${escapeHtml(l.company || "")} · ${l.language}</option>`).join("");
+  const params = new URLSearchParams(location.search);
+  if (params.get("lead")) $("lead").value = params.get("lead");
+}).catch(err => setStatus(`Could not load leads: ${err.message}`));
+</script>
+</body>
+</html>
