@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxSell CRM</title>
+<style>
+  :root { --bg:#f8fafc; --card:#fff; --text:#0f172a; --muted:#64748b; --line:#e2e8f0; --accent:#2563eb; --ok:#059669; --warn:#d97706; --bad:#dc2626; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:14px 20px; background:#0f172a; color:#fff; display:flex; justify-content:space-between; align-items:center; }
+  header a { color:#93c5fd; }
+  main { padding:16px 20px; }
+  .stats { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; margin-bottom:16px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .stat .v { font-size:26px; font-weight:700; } .stat .k { color:var(--muted); font-size:13px; }
+  .grid { display:grid; grid-template-columns:minmax(380px, 1fr) 1.3fr; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; overflow:auto; max-height:76vh; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; }
+  tr.row { cursor:pointer; } tr.row:hover, tr.sel { background:#eff6ff; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; background:#e2e8f0; }
+  .s-demo_booked, .s-won { background:#d1fae5; color:#065f46; } .s-qualified { background:#dbeafe; color:#1e40af; }
+  .s-lost, .s-unqualified { background:#fee2e2; color:#991b1b; } .s-contacted { background:#fef3c7; color:#92400e; }
+  h2 { margin:4px 0 8px; font-size:18px; } h3 { margin:16px 0 6px; font-size:15px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .call { border:1px solid var(--line); border-radius:8px; padding:10px; margin:10px 0; }
+  .turn { font-size:14px; margin:4px 0; } .turn.agent b { color:var(--accent); } .turn.user b { color:var(--warn); }
+  .turn.tool { color:var(--muted); font-size:12px; font-family:ui-monospace, monospace; }
+  pre { white-space:pre-wrap; background:#f1f5f9; padding:8px; border-radius:6px; font-size:13px; }
+  .btn { display:inline-block; padding:6px 12px; background:var(--accent); color:#fff; border-radius:6px; text-decoration:none; font-size:14px; }
+  details summary { cursor:pointer; color:var(--accent); font-size:14px; }
+  @media (max-width: 900px) { .grid, .stats { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header><strong>📊 VoxSell CRM · CloudBooks</strong><span><a href="/web/call.html">Start a call →</a> &nbsp; <span id="updated" class="muted"></span></span></header>
+<main>
+  <div class="stats">
+    <div class="stat"><div class="v" id="s-calls">–</div><div class="k">Calls</div></div>
+    <div class="stat"><div class="v" id="s-demos">–</div><div class="k">Demos booked</div></div>
+    <div class="stat"><div class="v" id="s-score">–</div><div class="k">Avg BANT score</div></div>
+    <div class="stat"><div class="v" id="s-latency">–</div><div class="k">Avg time to first word</div></div>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <table><thead><tr><th>Lead</th><th>Stage</th><th>Lang</th><th>BANT</th></tr></thead><tbody id="leads"></tbody></table>
+    </div>
+    <div class="card" id="detail"><p class="muted">Select a lead to see calls, transcripts, AI summary, sentiment, bookings and tasks.</p></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let selected = null, openCalls = new Set();
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const when = (d) => d ? new Date(d).toLocaleString("en-IN", {dateStyle: "medium", timeStyle: "short"}) : "–";
+const mood = (s) => s == null ? "–" : s > 0.25 ? `😊 ${s.toFixed(2)}` : s < -0.25 ? `😟 ${s.toFixed(2)}` : `😐 ${s.toFixed(2)}`;
+
+async function get(path) { const r = await fetch(path); if (!r.ok) throw new Error(r.status); return r.json(); }
+
+async function refresh() {
+  try {
+    const [stats, leads] = await Promise.all([get("/api/stats"), get("/api/leads")]);
+    $("s-calls").textContent = stats.calls; $("s-demos").textContent = stats.demos_booked;
+    $("s-score").textContent = stats.avg_bant_score ?? "–";
+    $("s-latency").textContent = stats.avg_first_word_ms != null ? `${stats.avg_first_word_ms} ms` : "–";
+    $("leads").innerHTML = leads.map(l => `
+      <tr class="row ${l.id === selected ? "sel" : ""}" data-id="${l.id}">
+        <td><b>${esc(l.name)}</b><div class="muted">${esc(l.job_title)} · ${esc(l.company)}</div></td>
+        <td><span class="pill s-${l.stage}">${l.stage.replace("_", " ")}</span></td>
+        <td>${l.language}</td><td>${l.bant_score ?? "–"}</td></tr>`).join("");
+    document.querySelectorAll("tr.row").forEach(tr => tr.onclick = () => { selected = tr.dataset.id; openCalls = new Set(); refresh(); });
+    if (selected) await showLead(selected);
+    $("updated").textContent = `updated ${new Date().toLocaleTimeString()}`;
+  } catch (err) { $("updated").textContent = `refresh failed (${err.message})`; }
+}
+
+function turnHtml(t) {
+  if (t.role === "tool") return `<div class="turn tool">⚙ ${esc(t.text).slice(0, 220)}</div>`;
+  const ms = t.latency && t.latency.first_speech_ms != null ? ` <span class="muted">(${t.latency.first_speech_ms} ms)</span>` : "";
+  return `<div class="turn ${t.role}"><b>${t.role === "agent" ? "Aria" : "Lead"}:</b> ${esc(t.text)}${ms}</div>`;
+}
+
+async function showLead(id) {
+  const d = await get(`/api/leads/${id}`);
+  const calls = d.calls.map(c => `
+    <div class="call">
+      <div><b>${when(c.started_at)}</b> · ${c.channel} · ${c.status} · ${c.duration_seconds ?? "–"} s · lang ${c.language ?? "–"}
+        · outcome <b>${c.outcome ?? "–"}</b> · BANT <b>${c.bant_score ?? "–"}</b> · sentiment ${mood(c.sentiment)}</div>
+      ${c.summary ? `<p>${esc(c.summary)}</p>` : `<p class="muted">${c.status === "completed" ? "Analysing…" : ""}</p>`}
+      ${c.next_action ? `<div><b>Next action:</b> ${esc(c.next_action)}</div>` : ""}
+      ${c.objections?.length ? `<div class="muted">Objections: ${c.objections.map(o => esc(o.kind || o)).join(", ")}</div>` : ""}
+      ${c.buying_signals?.length ? `<div class="muted">Buying signals: ${c.buying_signals.map(esc).join(", ")}</div>` : ""}
+      <details data-call="${c.id}" ${openCalls.has(c.id) ? "open" : ""}><summary>Transcript (${c.turns.length} turns)</summary>${c.turns.map(turnHtml).join("")}</details>
+      ${c.follow_up_email ? `<details><summary>Follow-up email draft</summary><pre>${esc(c.follow_up_email)}</pre></details>` : ""}
+    </div>`).join("") || `<p class="muted">No calls yet.</p>`;
+  $("detail").innerHTML = `
+    <h2>${esc(d.name)} <span class="pill s-${d.stage}">${d.stage.replace("_", " ")}</span></h2>
+    <div class="muted">${esc(d.job_title)} · ${esc(d.company)} · language ${d.language} · BANT ${d.bant_score ?? "–"} · sentiment ${mood(d.sentiment)}</div>
+    ${d.next_action ? `<p><b>Next action:</b> ${esc(d.next_action)}</p>` : ""}
+    <p><a class="btn" href="/web/call.html?lead=${d.id}">📞 Call ${esc(d.name.split(" ")[0])}</a></p>
+    ${Object.keys(d.bant || {}).length ? `<h3>Qualification (BANT)</h3><pre>${esc(JSON.stringify(d.bant, null, 2))}</pre>` : ""}
+    <h3>Appointments</h3>${d.appointments.map(a => `<div>📅 ${when(a.start_at)} · ${a.status} · <a href="${esc(a.meeting_url)}">${esc(a.meeting_url)}</a></div>`).join("") || `<p class="muted">None</p>`}
+    <h3>Tasks</h3>${d.tasks.map(t => `<div>☐ ${esc(t.title)} <span class="muted">(${t.kind}) ${esc(t.note || "").slice(0, 140)}</span></div>`).join("") || `<p class="muted">None</p>`}
+    <h3>Calls</h3>${calls}
+    <h3>Notes (long-term memory)</h3>${d.notes.map(n => `<div class="muted">• ${esc(n.body)}</div>`).join("") || `<p class="muted">None</p>`}`;
+  document.querySelectorAll("details[data-call]").forEach(el => el.ontoggle = () => el.open ? openCalls.add(el.dataset.call) : openCalls.delete(el.dataset.call));
+}
+
+refresh();
+setInterval(refresh, 5000);  // live updates
+</script>
+</body>
+</html>
