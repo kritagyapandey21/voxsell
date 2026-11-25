@@ -15,6 +15,7 @@ import uuid
 from collections import Counter
 
 from app.agent.llm import LLMResult, ToolCall
+from app.agent.qualification import infer_timeline_days
 
 QUESTION = re.compile(r"price|pricing|cost|kitna|\bplan\b|discount|tally|migrat|gst|\bsap\b|\bsoc\b|integrat|secur|trial|refund", re.I)
 BOOK = re.compile(r"\bdemo\b|\bbook\b|schedule|meeting", re.I)
@@ -26,12 +27,9 @@ NEED = re.compile(r"mess|manual|spreadsheet|excel|problem|challenge|struggl|erro
 DECISION_MAKER = re.compile(r"i'?m the (founder|owner|ceo|cfo|md|director)|i (make|take) the (call|decision)|i sign off|owner hoon", re.I)
 INFLUENCER = re.compile(r"(ask|check with) my|approval|my (boss|cfo|md|manager)", re.I)
 MONEY = re.compile(r"(?:₹|rs\.?)\s?(\d[\d,]*)", re.I)
-TIMELINE = re.compile(r"(\d+|one|two|three|four|six) (day|week|month)s?|next quarter|this month|asap", re.I)
 ACRONYM = re.compile(r"\b[A-Z][A-Z0-9]+\b")
 WORDS = re.compile(r"[a-z]{3,}")
 
-NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "six": 6}
-UNIT_DAYS = {"day": 1, "week": 7, "month": 30}
 
 TEXT = {
     "en": {
@@ -138,14 +136,8 @@ def _extract_bant(text: str) -> dict:
         bant["authority"] = "influencer"
     if money := MONEY.search(text):
         bant["budget"], bant["budget_inr_per_month"] = text, int(money.group(1).replace(",", ""))
-    if timeline := TIMELINE.search(text):
-        phrase = timeline.group(0).lower()
-        bant["timeline"] = phrase
-        if timeline.group(2):
-            count = NUMBERS.get(timeline.group(1).lower()) or int(timeline.group(1))
-            bant["timeline_days"] = count * UNIT_DAYS[timeline.group(2).lower()]
-        else:
-            bant["timeline_days"] = {"next quarter": 90, "this month": 30, "asap": 7}[phrase]
+    if days := infer_timeline_days(text):
+        bant["timeline"], bant["timeline_days"] = text, days
     return bant
 
 

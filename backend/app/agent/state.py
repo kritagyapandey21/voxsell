@@ -51,6 +51,8 @@ class ConversationState:
     appointment: dict | None = None
     grounding: list[str] = field(default_factory=list)  # KB text retrieved this call (for guardrails)
     tools_called: list[str] = field(default_factory=list)
+    tokens: dict = field(default_factory=lambda: {"prompt": 0, "completion": 0, "llm_calls": 0})  # for cost per call
+    models_used: set[str] = field(default_factory=set)  # more than one = a failover happened
     ended: bool = False
     # Per-turn scratch, reset at each user turn:
     turn_events: list[dict] = field(default_factory=list)

@@ -18,7 +18,7 @@ class SearchArgs(BaseModel):
     "migration, support). Call it before answering ANY such question."
 )
 async def search_knowledge_base(args: SearchArgs, ctx: ToolContext) -> dict:
-    hits = await hybrid_search(ctx.db, ctx.state.tenant_id, args.query, get_embedder())
+    hits = await hybrid_search(ctx.db, ctx.state.tenant_id, args.query, get_embedder(), k=3)  # = the eval metric (hit@3)
     ctx.state.grounding += [h.content for h in hits]
     ctx.state.turn_citations += [str(h.chunk_id) for h in hits]
     log.info("rag.search", extra={"data": {"query": args.query, "hits": [(h.source, h.score) for h in hits]}})

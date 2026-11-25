@@ -1,3 +1,0 @@
-# Optional: offline multilingual embeddings (EMBEDDING_PROVIDER=local).
-# Pulls in PyTorch (~1-2 GB), so it's kept out of the default image.
-sentence-transformers>=3.3

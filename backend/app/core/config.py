@@ -25,14 +25,20 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     # --- LLM (provider-agnostic: switch with LLM_PROVIDER + LLM_MODEL) ---
-    llm_provider: Literal["openai", "groq", "gemini", "mock"] = "openai"
-    llm_model: str = "gpt-4.1-mini"
+    llm_provider: Literal["openai", "groq", "gemini", "mock"] = "groq"
+    llm_model: str = "openai/gpt-oss-120b"
+    llm_reasoning_effort: Literal["", "low", "medium", "high"] = "low"  # reasoning models only; "" = don't send
+    # Failover chain, tried in order after the primary: "groq:openai/gpt-oss-20b,gemini:gemini-2.5-flash"
+    llm_fallbacks: str = "groq:openai/gpt-oss-20b"
+    llm_max_rate_limit_wait_s: float = 2.0  # wait this long on a 429 before failing over (live call budget)
+    # Who plays the lead in `simulate_call.py --mode llm` (a different model, so it uses separate rate limits).
+    simulation_persona_llm: str = "groq:qwen/qwen3.8-27b"
     openai_api_key: str = ""
     groq_api_key: str = ""
     gemini_api_key: str = ""
 
     # --- Embeddings (see app/rag/embeddings.py for dimensions per provider) ---
-    embedding_provider: Literal["openai", "local", "hash"] = "openai"
+    embedding_provider: Literal["openai", "local", "hash"] = "local"
     embedding_model: str = ""  # empty = the provider's default model
 
     # --- Voice (Phase 2) ---

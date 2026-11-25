@@ -10,3 +10,4 @@ tzdata==2026.6
 openai==3.59.0
 pyyaml==6.0.4
 pypdf==7.1.1
+fastembed==0.9.1

@@ -46,8 +46,17 @@ class Tool:
     def schema(self) -> dict:
         return {
             "type": "function",
-            "function": {"name": self.name, "description": self.description, "parameters": self.args_model.model_json_schema()},
+            "function": {"name": self.name, "description": self.description, "parameters": _compact(self.args_model.model_json_schema())},
         }
+
+
+def _compact(schema):
+    """Drop Pydantic's auto-generated 'title' keys: they cost prompt tokens on every LLM call and add nothing."""
+    if isinstance(schema, dict):
+        return {k: _compact(v) for k, v in schema.items() if k != "title"}
+    if isinstance(schema, list):
+        return [_compact(v) for v in schema]
+    return schema
 
 
 REGISTRY: dict[str, Tool] = {}

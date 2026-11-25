@@ -27,3 +27,6 @@ Thumbs.db
 # Runtime artifacts
 *.log
 recordings/
+
+# Downloaded embedding models
+.cache/

@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.agent.qualification import BANT
+from app.agent.qualification import BANT, infer_timeline_days
 from app.agent.tools.registry import ToolContext, tool
 from app.models import Lead, LeadStage, Task
 
@@ -13,6 +13,8 @@ QUALIFIED_SCORE = 60  # at or above this score the lead is qualified and the age
 @tool("Record what the lead revealed about Budget, Authority, Need or Timeline. Include only fields you learned.")
 async def update_qualification(args: BANT, ctx: ToolContext) -> dict:
     state = ctx.state
+    if args.timeline and args.timeline_days is None:
+        args.timeline_days = infer_timeline_days(args.timeline)  # recover a field the model skipped
     state.bant = state.bant.model_copy(update=args.model_dump(exclude_none=True))
     score = state.bant_score
     lead = await ctx.db.get(Lead, state.lead_id)
@@ -29,7 +31,10 @@ class ObjectionArgs(BaseModel):
     detail: str = Field(description="The objection in the lead's own words")
 
 
-@tool("Log an objection the lead raised (too expensive, send me an email, using a competitor...). Then address it.")
+@tool(
+    "Log an objection: the lead PUSHES BACK (too expensive, not now, send me an email, using a competitor). "
+    "Simply asking the price or a question is NOT an objection, so don't log it."
+)
 async def log_objection(args: ObjectionArgs, ctx: ToolContext) -> dict:
     ctx.state.objections.append(args.model_dump())
     return {"logged": True, "kind": args.kind}
@@ -61,8 +66,12 @@ class EndCallArgs(BaseModel):
     reason: Literal["completed", "not_interested", "call_back_later", "wrong_person"] = "completed"
 
 
-@tool("End the call. Use it right after saying goodbye.")
+@tool("End the call, only after the lead has said goodbye or has nothing more to discuss.")
 async def end_call(args: EndCallArgs, ctx: ToolContext) -> dict:
+    # Deterministic guard on top of the prompt rule: hanging up in the same turn as a booking
+    # cut leads off mid-sentence in the benchmark. The error goes back to the model, which recovers.
+    if any(e["tool"] == "book_demo" and e["result"].get("booked") for e in ctx.state.turn_events):
+        return {"error": "Don't end the call yet: confirm the booking and ask if there's anything else."}
     ctx.state.ended = True
     ctx.state.advance("call_ended")
     return {"ended": True, "reason": args.reason}

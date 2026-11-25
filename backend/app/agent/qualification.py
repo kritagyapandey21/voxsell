@@ -5,11 +5,29 @@ Pydantic model, and field descriptions become the JSON schema it sees.
 Code computes the score: rules are deterministic, explainable and easy to
 change live. Phase 3 blends in an LLM "fit" judgement via `hybrid_score`.
 """
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 STARTER_PLAN_INR = 999  # cheapest plan: a budget below this can't buy anything
+
+_TIMELINE = re.compile(r"(\d+|a|an|one|two|three|four|six) (day|week|month)s?|next quarter|this quarter|this month|next month|asap", re.I)
+_NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "six": 6}
+_UNIT_DAYS = {"day": 1, "week": 7, "month": 30}
+_PHRASE_DAYS = {"next quarter": 90, "this quarter": 60, "this month": 30, "next month": 45, "asap": 7}
+
+
+def infer_timeline_days(text: str) -> int | None:
+    """'within two weeks' -> 14, 'next quarter' -> 90. Server-side recovery for when the LLM
+    records a timeline but skips the numeric field the score depends on."""
+    match = _TIMELINE.search(text)
+    if not match:
+        return None
+    if match.group(2):
+        count = _NUMBERS.get(match.group(1).lower()) or int(match.group(1))
+        return count * _UNIT_DAYS[match.group(2).lower()]
+    return _PHRASE_DAYS[match.group(0).lower()]
 
 # Points per BANT dimension (max 25 each = 100). Edit these to change the formula.
 WEIGHTS = {"budget": 25, "authority": 25, "need": 25, "timeline": 25}
@@ -26,7 +44,9 @@ class BANT(BaseModel):
     need: str | None = Field(None, description="Their main accounting problem or goal")
     pain_points: list[str] | None = Field(None, description="Specific pains, e.g. 'manual GST filing'")
     timeline: str | None = Field(None, description="When they want a solution, in their words")
-    timeline_days: int | None = Field(None, description="Timeline converted to days, e.g. 'next quarter' = 90")
+    timeline_days: int | None = Field(
+        None, description="ALWAYS set this whenever timeline is set: the timeline in days, e.g. 'two weeks' = 14, 'next quarter' = 90"
+    )
 
     def unknown_fields(self) -> list[str]:
         known = {

@@ -14,11 +14,13 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 
 from app.agent.language import detect_language
-from app.agent.llm import LLM, get_llm
+from app.agent.llm import LLM, FallbackLLM, build_llm, get_llm, parse_spec
 from app.agent.prompts import load_prompt
 from app.agent.session import AgentSession
+from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.models import Lead, Tenant
+from scripts.seed_data import LEADS
 
 MAX_TURNS = 14
 
@@ -32,6 +34,9 @@ class SimulationResult:
     lead_language: str = ""
     bant_score: int = 0
     call_id: uuid.UUID | None = None
+    tokens: dict = field(default_factory=dict)
+    models_used: set[str] = field(default_factory=set)
+    first_speech_ms: list[int | None] = field(default_factory=list)  # per agent turn
 
     @property
     def agent_lines(self) -> list[str]:
@@ -40,6 +45,13 @@ class SimulationResult:
 
 def personas() -> dict:
     return load_prompt("personas")["personas"]
+
+
+def _reset_lead(lead: Lead) -> None:
+    """Undo what earlier simulated calls wrote, so one run can't pass on another's data."""
+    seeded = next(spec for spec in LEADS if spec["email"] == lead.email)
+    lead.stage, lead.language = seeded["stage"], seeded["language"]
+    lead.bant, lead.bant_score, lead.sentiment, lead.next_action = {}, None, None, None
 
 
 class PersonaLLM:
@@ -54,38 +66,50 @@ class PersonaLLM:
             {"role": "user" if speaker == "agent" else "assistant", "content": text} for speaker, text in transcript
         ]
         line = ((await self.llm.complete(messages, tools=[])).content or "").strip()
+        line = re.sub(r"<think>.*?</think>", "", line, flags=re.S).strip()  # some models leak their reasoning
         return None if not line or "[END]" in line else line
 
 
+def persona_llm(agent_llm: LLM) -> LLM:
+    """The lead is played by SIMULATION_PERSONA_LLM (separate rate limits), else the agent's own model."""
+    settings = get_settings()
+    actor = build_llm(*parse_spec(settings.simulation_persona_llm), reasoning_effort="") if settings.simulation_persona_llm else None
+    return FallbackLLM([actor, agent_llm], max_wait_s=settings.llm_max_rate_limit_wait_s) if actor else agent_llm
+
+
 async def run_persona(
-    name: str, tenant_slug: str, *, mode: str = "auto", on_line: Callable[[str, str, list], None] | None = None
+    name: str, tenant_slug: str, *, mode: str = "auto", on_line: Callable[..., None] | None = None
 ) -> SimulationResult:
+    """on_line(speaker, text, tool_events, latency) is called for every line as it happens."""
     persona = personas()[name]
     llm = get_llm()
     if mode == "auto":
         mode = "scripted" if llm.name == "mock" else "llm"
     script = iter(persona["script"])
-    actor = PersonaLLM(persona["prompt"], llm) if mode == "llm" else None
-    emit = on_line or (lambda speaker, text, events: None)
+    actor = PersonaLLM(persona["prompt"], persona_llm(llm)) if mode == "llm" else None
+    emit = on_line or (lambda *args: None)
 
     async with SessionLocal() as db:
         tenant = await db.scalar(select(Tenant).where(Tenant.slug == tenant_slug))
         lead = await db.scalar(select(Lead).where(Lead.tenant_id == tenant.id, Lead.email == persona["lead_email"]))
+        _reset_lead(lead)  # each run starts from the seeded state, so runs are independent
+        await db.commit()
     session = await AgentSession.start(tenant.id, lead.id, channel="simulation")
     result = SimulationResult(call_id=session.state.call_id)
 
     greeting = await session.greet()
     result.transcript.append(("agent", greeting))
-    emit("agent", greeting, [])
+    emit("agent", greeting, [], {})
     for _ in range(MAX_TURNS):
         line = await actor.next_line(result.transcript) if actor else next(script, None)
         if line is None:
             break
         result.transcript.append(("lead", line))
-        emit("lead", line, [])
+        emit("lead", line, [], {})
         reply = await session.handle_user_turn(line)
         result.transcript.append(("agent", reply.text))
-        emit("agent", reply.text, reply.tool_events)
+        result.first_speech_ms.append(reply.latency.get("first_speech_ms"))
+        emit("agent", reply.text, reply.tool_events, reply.latency)
         if reply.ended:
             break
     await session.end()
@@ -96,6 +120,7 @@ async def run_persona(
     result.tools_called = session.state.tools_called
     result.objections = [o["kind"] for o in session.state.objections]
     result.bant_score = session.state.bant_score
+    result.tokens, result.models_used = session.state.tokens, session.state.models_used
     return result
 
 

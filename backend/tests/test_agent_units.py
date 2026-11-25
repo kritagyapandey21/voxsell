@@ -96,3 +96,24 @@ async def test_invalid_tool_args_return_error_instead_of_raising():
     assert "error" in result
     _, result = await execute_tool("no_such_tool", "{}", ctx=None)
     assert "Unknown tool" in result["error"]
+
+
+@pytest.mark.parametrize(("text", "days"), [
+    ("within two weeks", 14), ("next quarter", 90), ("in 3 months", 90), ("asap", 7), ("someday", None),
+])
+def test_infer_timeline_days(text, days):
+    from app.agent.qualification import infer_timeline_days
+    assert infer_timeline_days(text) == days
+
+
+async def test_end_call_refused_in_the_same_turn_as_a_booking():
+    import uuid
+    from app.agent.state import ConversationState
+    from app.agent.tools import ToolContext
+    state = ConversationState(tenant_id=uuid.uuid4(), lead_id=uuid.uuid4(), call_id=uuid.uuid4(), timezone="Asia/Kolkata")
+    state.record_tool("book_demo", {"slot_id": "x"}, {"booked": True})
+    _, result = await execute_tool("end_call", "{}", ToolContext(db=None, state=state))
+    assert "error" in result and not state.ended
+    state.turn_events = []  # next turn: the lead said goodbye
+    _, result = await execute_tool("end_call", "{}", ToolContext(db=None, state=state))
+    assert result["ended"] and state.ended

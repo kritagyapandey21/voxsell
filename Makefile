@@ -1,4 +1,4 @@
-.PHONY: setup up down migrate seed demo check sim logs test psql reset
+.PHONY: setup up down migrate seed demo check sim eval logs test psql reset
 
 PERSONA ?=
 
@@ -26,6 +26,9 @@ check: up         ## pre-interview check: migrate, alembic check, seed, row coun
 
 sim:              ## text-only call simulation: make sim  |  make sim PERSONA=skeptical_cfo
 	docker compose exec api python simulate_call.py $(if $(PERSONA),--persona $(PERSONA),--all)
+
+eval:             ## retrieval eval: hit@1/hit@3 on 15 labelled questions + weight grid
+	docker compose exec api python -m scripts.eval_retrieval
 
 logs:
 	docker compose logs -f api

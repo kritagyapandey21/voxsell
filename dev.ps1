@@ -3,8 +3,9 @@
 #   .\dev.ps1 check -Local   same, but against DATABASE_URL/REDIS_URL in .env (Neon/Supabase + Upstash)
 #   .\dev.ps1 sim                         run every persona through the text simulator
 #   .\dev.ps1 sim -Persona skeptical_cfo  run one persona
+#   .\dev.ps1 eval                        retrieval eval: hit@1/hit@3 on 15 labelled questions + weight grid
 param(
-    [ValidateSet("setup", "up", "down", "migrate", "seed", "demo", "check", "sim", "logs", "test", "psql", "reset")]
+    [ValidateSet("setup", "up", "down", "migrate", "seed", "demo", "check", "sim", "eval", "logs", "test", "psql", "reset")]
     [string]$Task = "demo",
     [switch]$Local,
     [string]$Persona = ""
@@ -43,6 +44,7 @@ switch ($Task) {
         $simArgs = if ($Persona) { @("--persona", $Persona) } else { @("--all") }
         docker compose exec api python simulate_call.py @simArgs
     }
+    "eval"    { docker compose exec api python -m scripts.eval_retrieval }
     "logs"    { docker compose logs -f api }
     "test"    { docker compose exec api pytest -q }
     "psql"    { docker compose exec db psql -U voxsell voxsell }

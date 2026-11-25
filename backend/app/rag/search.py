@@ -20,10 +20,15 @@ from app.models import KbChunk, KbDocument
 from app.rag.embeddings import Embedder
 
 RRF_K = 60
-# Weighted RRF. Keyword matches get a slight edge: exact business terms (plan names,
-# "Tally", "GST") are where a wrong answer costs most. Equal weights produced exact ties
-# (rank 1 + rank 2 on both lists) that were broken arbitrarily.
-VECTOR_WEIGHT, KEYWORD_WEIGHT = 1.0, 1.2
+# Weighted RRF, tuned with scripts/eval_retrieval.py (rerun it before changing these).
+# With the local multilingual embedder: keyword 0.8 -> hit@3 93%, keyword 1.2 -> 87%.
+# The vector side is the stronger signal once embeddings are real. (1.2 was tuned for
+# the weak offline hash embedder.)
+VECTOR_WEIGHT, KEYWORD_WEIGHT = 1.0, 0.8
+# Full-text rank weights for heading (A) vs body (D) terms; see migration 0003.
+# 0.1 = no boost. The eval showed no effect with real embeddings; it helps only the hash
+# embedder (offline/CI). Kept because it's free and makes the weak path safer.
+HEADING_WEIGHT = 1.0
 CANDIDATES = 20  # per retriever, before fusion
 MIN_SIMILARITY = 0.25  # vector-only hits below this are noise: lets "found: false" happen
 TERMS = re.compile(r"[^\W_]+")
@@ -45,8 +50,10 @@ def keyword_query(query: str) -> str | None:
 
 
 async def hybrid_search(
-    db: AsyncSession, tenant_id: uuid.UUID, query: str, embedder: Embedder, k: int = 4
+    db: AsyncSession, tenant_id: uuid.UUID, query: str, embedder: Embedder, k: int = 4,
+    keyword_weight: float = KEYWORD_WEIGHT, heading_weight: float = HEADING_WEIGHT,
 ) -> list[SearchHit]:
+    """The weight arguments exist for the retrieval eval; callers use the tuned defaults."""
     [query_vector] = await embedder.embed([query])
     distance = KbChunk.embedding.cosine_distance(query_vector)
     vector_rows = (await db.execute(
@@ -60,10 +67,12 @@ async def hybrid_search(
     keyword_ids: list[uuid.UUID] = []
     if or_query := keyword_query(query):
         tsquery = func.to_tsquery(literal_column("'english'::regconfig"), or_query)
+        # ts_rank_cd weights are {D, C, B, A}; body terms are D, heading terms A.
+        weights = literal_column(f"'{{0.1, 0.2, 0.4, {float(heading_weight)}}}'::float4[]")
         keyword_ids = list((await db.scalars(
             select(KbChunk.id)
             .where(KbChunk.tenant_id == tenant_id, KbChunk.search_vector.op("@@")(tsquery))
-            .order_by(func.ts_rank_cd(KbChunk.search_vector, tsquery).desc())
+            .order_by(func.ts_rank_cd(weights, KbChunk.search_vector, tsquery).desc())
             .limit(CANDIDATES)
         )).all())
 
@@ -72,7 +81,7 @@ async def hybrid_search(
         if 1 - row.distance >= MIN_SIMILARITY or row.id in keyword_ids:
             scores[row.id] += VECTOR_WEIGHT / (RRF_K + rank + 1)
     for rank, chunk_id in enumerate(keyword_ids):
-        scores[chunk_id] += KEYWORD_WEIGHT / (RRF_K + rank + 1)
+        scores[chunk_id] += keyword_weight / (RRF_K + rank + 1)
 
     top = sorted(scores, key=scores.get, reverse=True)[:k]
     if not top:

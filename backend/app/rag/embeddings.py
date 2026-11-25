@@ -4,8 +4,12 @@
 |----------|----------------------------------------|------------|--------------------------------|
 | openai   | text-embedding-3-small                 | 1536       | as-is                          |
 | openai   | text-embedding-3-large                 | 3072       | API returns 1536 (`dimensions`)|
-| local    | paraphrase-multilingual-MiniLM-L12-v2  | 384        | zero-padded to 1536            |
+| local    | paraphrase-multilingual-MiniLM-L12-v2  | 384        | zero-padded to 1536 (default)  |
 | hash     | feature hashing (offline tests)        | 1536       | as-is                          |
+
+Default is `local`: free, offline, handles Hindi, and at ~10-30 ms per query on CPU it's
+faster than a network round-trip to an embeddings API. That matters inside the voice
+latency budget.
 
 Why zero-padding is safe: appended zeros change neither dot products nor vector
 norms, so cosine similarity is identical to the unpadded vectors.
@@ -20,6 +24,7 @@ import hashlib
 import math
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Protocol
 
 from app.core.config import get_settings
@@ -27,11 +32,12 @@ from app.core.logging import get_logger
 from app.models.knowledge import EMBEDDING_DIM
 
 log = get_logger(__name__)
+MODEL_CACHE = Path(__file__).resolve().parents[2] / ".cache" / "fastembed"
 
 DEFAULT_MODELS = {
     "openai": "text-embedding-3-small",
     "local": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",  # 50+ languages incl. Hindi
-    "hash": "v1",
+    "hash": "v2",
 }
 
 
@@ -62,19 +68,20 @@ class OpenAIEmbedder:
 
 
 class LocalEmbedder:
-    """Runs on CPU, free, works offline. Needs `pip install -r requirements-local.txt`."""
+    """CPU, free, offline, multilingual (incl. Hindi). Uses fastembed = ONNX Runtime, not
+    PyTorch: about a tenth of the install size, same model weights. Downloads the model once
+    (~220 MB) into backend/.cache, which Docker bind-mounts so it survives image rebuilds.
+    """
 
     def __init__(self, model: str):
-        try:
-            from sentence_transformers import SentenceTransformer
-        except ImportError as exc:
-            raise RuntimeError("Local embeddings need: pip install -r requirements-local.txt") from exc
-        self._model = SentenceTransformer(model)
+        from fastembed import TextEmbedding
+
+        self._model = TextEmbedding(model_name=model, cache_dir=str(MODEL_CACHE))
         self.model_id = f"local:{model}"
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        # encode() is CPU-bound and blocking: run it off the event loop.
-        vectors = await asyncio.to_thread(self._model.encode, texts, normalize_embeddings=True)
+        # embed() is CPU-bound and blocking: run it off the event loop.
+        vectors = await asyncio.to_thread(lambda: list(self._model.embed(texts)))
         return [pad(vector.tolist()) for vector in vectors]
 
 

@@ -8,6 +8,7 @@ One user turn:
   -> persist turns + lead snapshot in one DB transaction.
 """
 import json
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -31,6 +32,10 @@ from app.models import Call, CallStatus, CallTurn, Lead, LeadStage
 
 log = get_logger(__name__)
 MAX_TOOL_ROUNDS = 5  # stop runaway tool loops; one turn rarely needs more than 3
+# Phrases that commit the team to doing something after the call (English + Hinglish).
+FOLLOW_UP_PROMISE = re.compile(
+    r"specialist|follow[ -]?up|get back to you|e-?mail (you )?(the )?(details|pricing|info)|details e-?mail", re.I
+)
 
 
 @dataclass
@@ -38,6 +43,7 @@ class AgentReply:
     text: str
     tool_events: list[dict]
     ended: bool
+    latency: dict  # agent_ms, first_speech_ms, llm_ttft_ms per LLM round, llm (model that answered)
 
 
 class AgentSession:
@@ -90,16 +96,24 @@ class AgentSession:
         state.language = detect_language(text, state.language)
         state.start_user_turn(text)
         started = time.perf_counter()
+        timing: dict = {}
         async with SessionLocal() as db:
+            ctx = ToolContext(db=db, state=state)
             try:
-                reply = await self._think(ToolContext(db=db, state=state))
+                reply, timing = await self._think(ctx, started)
             except Exception:
                 log.exception("agent.turn_failed")
                 reply = self._fallback("error")
             reply = self._enforce_grounding(reply)
-            state.add_agent_turn(reply, latency={"agent_ms": round((time.perf_counter() - started) * 1000)})
+            await self._record_unlogged_promise(reply, text, ctx)
+            latency = {
+                "agent_ms": round((time.perf_counter() - started) * 1000),
+                "llm": getattr(self.llm, "last_used", self.llm.name),
+                **timing,
+            }
+            state.add_agent_turn(reply, latency=latency)
             await self._save(db)
-        return AgentReply(text=reply, tool_events=state.turn_events, ended=state.ended)
+        return AgentReply(text=reply, tool_events=state.turn_events, ended=state.ended, latency=latency)
 
     async def end(self) -> None:
         state = self.state
@@ -110,16 +124,26 @@ class AgentSession:
             call.language, call.bant, call.bant_score = state.language, state.bant.model_dump(exclude_none=True), state.bant_score
             call.objections = state.objections
             call.outcome = "demo_booked" if state.appointment else None
+            call.metrics = {**call.metrics, "tokens": state.tokens, "models_used": sorted(state.models_used)}
             await db.commit()
         log.info("call.ended", extra={"data": {"stage": state.stage, "score": state.bant_score, "tools": state.tools_called}})
         # Phase 3: enqueue the post-call pipeline (summary, sentiment, scoring, follow-up email) here.
 
     # ------------------------------------------------------------------ internals
-    async def _think(self, ctx: ToolContext) -> str:
+    async def _think(self, ctx: ToolContext, turn_started: float) -> tuple[str, dict]:
+        """Returns (reply, timing). first_speech_ms = tool rounds + the final round's time to
+        first token: how long the caller hears silence before the agent starts speaking."""
+        timing: dict = {"llm_ttft_ms": [], "first_speech_ms": None}
         for _ in range(MAX_TOOL_ROUNDS):
+            round_started = time.perf_counter()
             result = await self.llm.complete(self._messages(), tool_schemas())
+            self._account(result)
+            if result.ttft_ms is not None:
+                timing["llm_ttft_ms"].append(result.ttft_ms)
             if not result.tool_calls:
-                return (result.content or "").strip() or self._fallback("error")
+                if result.ttft_ms is not None:
+                    timing["first_speech_ms"] = round((round_started - turn_started) * 1000) + result.ttft_ms
+                return (result.content or "").strip() or self._fallback("error"), timing
             self.state.messages.append(_assistant_tool_message(result))
             for call in result.tool_calls:
                 args, output = await execute_tool(call.name, call.arguments, ctx)
@@ -128,7 +152,14 @@ class AgentSession:
                     {"role": "tool", "tool_call_id": call.id, "content": json.dumps(output, ensure_ascii=False, default=str)}
                 )
         log.warning("agent.max_tool_rounds")
-        return self._fallback("error")
+        return self._fallback("error"), timing
+
+    def _account(self, result: LLMResult) -> None:
+        tokens = self.state.tokens
+        tokens["prompt"] += result.usage.get("prompt_tokens", 0)
+        tokens["completion"] += result.usage.get("completion_tokens", 0)
+        tokens["llm_calls"] += 1
+        self.state.models_used.add(getattr(self.llm, "last_used", self.llm.name))
 
     def _messages(self) -> list[dict]:
         """System prompt is rebuilt every round, so it always reflects the current stage, language and BANT."""
@@ -156,6 +187,18 @@ class AgentSession:
             return reply
         log.warning("guardrail.ungrounded_price", extra={"data": {"figures": sorted(bad), "reply": reply}})
         return self._fallback("price_unverified")
+
+    async def _record_unlogged_promise(self, reply: str, user_text: str, ctx: ToolContext) -> None:
+        """Safety net: if the reply promises a follow-up but the model didn't create the task,
+        create it here. In the benchmark the agent said "a specialist will follow up" without
+        calling the tool, and in production nobody would have followed up."""
+        if not FOLLOW_UP_PROMISE.search(reply) or any(e["tool"] == "create_follow_up_task" for e in self.state.turn_events):
+            return
+        kind = "specialist_question" if re.search(r"specialist", reply, re.I) else "follow_up_email"
+        raw = json.dumps({"kind": kind, "note": f"Agent promised: {reply} | Lead said: {user_text}"}, ensure_ascii=False)
+        args, result = await execute_tool("create_follow_up_task", raw, ctx)
+        self.state.record_tool("create_follow_up_task", {**args, "auto": True}, result)
+        log.warning("agent.unlogged_promise_recorded", extra={"data": {"kind": kind, "reply": reply}})
 
     def _fallback(self, kind: str) -> str:
         return pick_language(load_prompt("agent")["fallbacks"][kind], self.state.language)

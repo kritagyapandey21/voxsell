@@ -49,9 +49,17 @@ Each persona has scripted lines (deterministic, used in CI) plus an LLM role-pla
 expectations checked after the call (`prompts/personas.yaml`). Calls are stored in the CRM as `channel=simulation`.
 
 **LLM keys:** with no key in `.env`, the agent falls back to a deterministic mock LLM (logged as a warning),
-so everything runs offline. For real conversations set e.g. `LLM_PROVIDER=groq`, `LLM_MODEL=llama-3.3-70b-versatile`,
-`GROQ_API_KEY=...` (Groq has a free tier), or `LLM_PROVIDER=openai` + `OPENAI_API_KEY`. Re-run `make seed`
-after adding an OpenAI key so the KB is re-embedded with real embeddings.
+so everything runs offline. For real conversations put `GROQ_API_KEY=...` in `.env` (free tier). The default is
+`groq` / `openai/gpt-oss-120b`. **Failover:** each model gets one retry, then `LLM_FALLBACKS` takes over
+(default `groq:openai/gpt-oss-20b`; Groq rate-limits per model, so this survives a free-tier 429), and a failed
+model is skipped for 60 s. Every agent turn records which model answered (`call_turns.latency.llm`).
+
+Benchmark the real model: `python simulate_call.py --all --repeat 3 --quiet` prints a pass-rate table and
+transcripts of failing runs only.
+
+**Embeddings:** `local` by default: multilingual MiniLM via fastembed (ONNX, no PyTorch), free, offline,
+handles Hindi, ~12 ms per query. **Retrieval eval:** `make eval` / `.\dev.ps1 eval` scores hit@1 / hit@3 on
+15 labelled questions (EN / HI / Hinglish, the CA-FAQ trap, out-of-scope) and grid-searches the fusion weights.
 
 Add knowledge: `python -m app.rag.ingest --tenant cloudbooks path/to/doc.pdf https://example.com/faq`
 
