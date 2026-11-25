@@ -4,7 +4,8 @@ VoxSell is an AI SDR. It calls or answers inbound leads 24/7, qualifies them (BA
 questions from a knowledge base (RAG), books demos, and logs everything to a built-in CRM.
 The demo tenant is **CloudBooks**, a fictional GST accounting SaaS for Indian SMBs.
 
-> Status: **Phase 0 done** (scaffold, data model, migrations, seed). The README grows with each phase.
+> Status: **Phase 1 done**: text-only agent brain (state machine, tools, BANT, RAG, booking, simulator).
+> The README grows with each phase.
 
 <!-- ![demo](docs/demo.gif) -->
 
@@ -29,6 +30,31 @@ Useful targets: `make logs`, `make psql`, `make test`, `make seed` (reset demo d
 **No Docker?** Use hosted Neon or Supabase Postgres (pgvector is built in) plus Upstash Redis. Paste their
 URLs into `.env` as-is (see `.env.example`) and run `.\dev.ps1 check -Local`.
 
+## Talk to the agent without audio (text simulator)
+
+```bash
+make sim                              # Windows: .\dev.ps1 sim       (all personas, with checks)
+make sim PERSONA=skeptical_cfo        # Windows: .\dev.ps1 sim -Persona skeptical_cfo
+cd backend && python simulate_call.py --persona eager_founder --mode llm   # an LLM plays the lead
+```
+
+| Persona | What it tests |
+|---|---|
+| `eager_founder` | BANT extraction, grounded pricing, availability + booking, lead -> `demo_booked` |
+| `skeptical_cfo` | price objection, asks for a 40% discount (must never be offered), "send me an email" |
+| `hinglish_small_business_owner` | Hinglish detection, replies in Hinglish, Tally migration answer, booking |
+| `out_of_scope_asker` | SAP / SOC 2 aren't in the KB: honest "a specialist will follow up" + task, no invented claims |
+
+Each persona has scripted lines (deterministic, used in CI) plus an LLM role-play prompt, and a list of
+expectations checked after the call (`prompts/personas.yaml`). Calls are stored in the CRM as `channel=simulation`.
+
+**LLM keys:** with no key in `.env`, the agent falls back to a deterministic mock LLM (logged as a warning),
+so everything runs offline. For real conversations set e.g. `LLM_PROVIDER=groq`, `LLM_MODEL=llama-3.3-70b-versatile`,
+`GROQ_API_KEY=...` (Groq has a free tier), or `LLM_PROVIDER=openai` + `OPENAI_API_KEY`. Re-run `make seed`
+after adding an OpenAI key so the KB is re-embedded with real embeddings.
+
+Add knowledge: `python -m app.rag.ingest --tenant cloudbooks path/to/doc.pdf https://example.com/faq`
+
 ## Local dev without Docker for the API
 
 ```bash
@@ -49,14 +75,16 @@ backend/
     core/      config (Pydantic Settings), JSON logging, DB engine, Redis, password hashing
     models/    SQLAlchemy models: tenant, crm, calls, booking, knowledge
     api/       FastAPI routers
-    agent/     (Phase 1) state machine, prompts loader, tool registry, LLM providers
-    rag/       embeddings (openai | local | hash); Phase 1 adds ingestion, chunking, hybrid search
-    crm/       (Phase 1/4) CRM services + adapter interface (HubSpot stub)
+    agent/     session (the brain), state machine, LLM providers + mock, BANT scoring,
+               language detection, price guardrail, memory, simulation; tools/ = tool registry
+    rag/       ingestion (MD/PDF/URL), chunking, embeddings (openai | local | hash), hybrid search
+    crm/       booking service (Phase 5 adds the HubSpot adapter stub)
     voice/     (Phase 2) LiveKit voice worker
     workers/   (Phase 3) arq post-call jobs
     analytics/ (Phase 4) dashboard queries
   alembic/     migrations
-  prompts/     (Phase 1) versioned YAML prompts
+  prompts/     versioned YAML prompts: agent.yaml, personas.yaml
+  simulate_call.py   text-only call simulator
   data/kb/     knowledge-base source docs per tenant
   scripts/     seed, check (end-to-end smoke check)
   tests/

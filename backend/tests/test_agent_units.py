@@ -1,0 +1,98 @@
+"""Pure unit tests (no DB): language detection, scoring, guardrails, chunking, tool registry."""
+import json
+
+import pytest
+
+from app.agent.guardrails import figures, ungrounded_figures
+from app.agent.language import detect_language
+from app.agent.qualification import BANT, hybrid_score, rule_score
+from app.agent.tools import REGISTRY, execute_tool, tool_schemas
+from app.rag.chunking import MAX_CHARS, chunk_document
+from app.rag.search import keyword_query
+
+
+# ---- language ---------------------------------------------------------------
+@pytest.mark.parametrize(("text", "expected"), [
+    ("What does the Growth plan cost per month?", "en"),
+    ("Accha, aur Starter plan ka price kitna hai?", "hinglish"),
+    ("Haan ji, boliye. Main Rohan hoon.", "hinglish"),
+    ("मुझे प्राइसिंग के बारे में बताइए", "hi"),
+    ("Tally से migrate कैसे होगा?", "hi"),
+])
+def test_detect_language(text, expected):
+    assert detect_language(text) == expected
+
+
+def test_short_utterance_keeps_previous_language():
+    assert detect_language("ok sure", previous="hinglish") == "hinglish"
+
+
+# ---- qualification scoring --------------------------------------------------
+def test_fully_qualified_lead_scores_high():
+    bant = BANT(budget_inr_per_month=3000, authority="decision_maker", need="invoicing chaos",
+                pain_points=["manual GST"], timeline_days=14)
+    assert rule_score(bant) == 100
+
+
+def test_empty_bant_scores_zero_and_lists_unknowns():
+    assert rule_score(BANT()) == 0
+    assert BANT().unknown_fields() == ["budget", "authority", "need", "timeline"]
+
+
+def test_budget_below_cheapest_plan_scores_low():
+    assert rule_score(BANT(budget_inr_per_month=500)) < rule_score(BANT(budget_inr_per_month=1500))
+
+
+def test_slow_timeline_scores_less_than_fast():
+    assert rule_score(BANT(timeline_days=180)) < rule_score(BANT(timeline_days=90)) < rule_score(BANT(timeline_days=14))
+
+
+def test_hybrid_blends_llm_fit():
+    bant = BANT(authority="decision_maker", need="x")  # rules: 25 + 20 = 45
+    assert hybrid_score(bant) == 45
+    assert hybrid_score(bant, llm_fit_score=100) == round(0.7 * 45 + 30)
+
+
+# ---- guardrails -------------------------------------------------------------
+def test_figures_normalises_formats():
+    assert figures("Growth is ₹2,999 per month or Rs. 29990 a year, 30% off") == {"₹2999", "₹29990", "30%"}
+
+
+def test_invented_discount_is_ungrounded():
+    kb = ["Registered startups get 30% off the first year.", "Growth plan: ₹2,999 per month"]
+    assert ungrounded_figures("I can give you 40% off!", kb) == {"40%"}
+    assert ungrounded_figures("Growth is ₹2,999 per month, and startups get 30% off.", kb) == set()
+
+
+# ---- chunking / keyword query -------------------------------------------------
+def test_chunks_split_on_headings_and_carry_context():
+    text = "# Pricing\nIntro\n## Growth plan: ₹2,999 per month\n- 5 users\n## Starter plan: ₹999\n- 1 user"
+    chunks = chunk_document("CloudBooks Pricing", text)
+    assert [c.heading for c in chunks] == ["Pricing", "Growth plan: ₹2,999 per month", "Starter plan: ₹999"]
+    assert chunks[1].content.startswith("CloudBooks Pricing > Growth plan")
+
+
+def test_long_sections_are_windowed():
+    chunks = chunk_document("Doc", "## Big\n" + "\n\n".join(["word " * 100] * 10))
+    assert len(chunks) > 1 and all(len(c.content) <= MAX_CHARS + 50 for c in chunks)
+
+
+def test_keyword_query_ors_terms():
+    assert keyword_query("kitna price hai?") == "kitna | price | hai"
+    assert keyword_query("???") is None
+
+
+# ---- tool registry ----------------------------------------------------------
+def test_all_tools_registered_with_schemas():
+    expected = {"search_knowledge_base", "check_availability", "book_demo", "update_qualification",
+                "log_objection", "create_follow_up_task", "end_call"}
+    assert expected <= set(REGISTRY)
+    for schema in tool_schemas():
+        assert schema["function"]["description"] and schema["function"]["parameters"]["type"] == "object"
+
+
+async def test_invalid_tool_args_return_error_instead_of_raising():
+    _, result = await execute_tool("log_objection", json.dumps({"kind": "bogus"}), ctx=None)
+    assert "error" in result
+    _, result = await execute_tool("no_such_tool", "{}", ctx=None)
+    assert "Unknown tool" in result["error"]

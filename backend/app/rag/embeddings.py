@@ -23,7 +23,10 @@ from functools import lru_cache
 from typing import Protocol
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
 from app.models.knowledge import EMBEDDING_DIM
+
+log = get_logger(__name__)
 
 DEFAULT_MODELS = {
     "openai": "text-embedding-3-small",
@@ -82,15 +85,24 @@ class HashEmbedder:
     in CI, not to judge answer quality.
     """
 
-    model_id = "hash:v1"
+    model_id = "hash:v2"  # v2 drops stopwords; bumping the id makes the KB re-embed
+
+    # Without this, "what / does / the" dominate similarity and every question
+    # looks alike. Real embedding models learn this; a hash needs to be told.
+    STOPWORDS = frozenset(
+        "a an the is are was be do does did would could can will what which who how when where why "
+        "i me my we us our you your it its this that of for to in on at by with and or so about from".split()
+    )
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [self._embed_one(text) for text in texts]
 
-    @staticmethod
-    def _embed_one(text: str) -> list[float]:
+    @classmethod
+    def _embed_one(cls, text: str) -> list[float]:
         vector = [0.0] * EMBEDDING_DIM
         for token in re.findall(r"\w+", text.lower()):
+            if token in cls.STOPWORDS:
+                continue
             bucket = int.from_bytes(hashlib.blake2b(token.encode(), digest_size=8).digest(), "big")
             vector[bucket % EMBEDDING_DIM] += 1.0
         norm = math.sqrt(sum(v * v for v in vector)) or 1.0
@@ -100,9 +112,14 @@ class HashEmbedder:
 @lru_cache
 def get_embedder() -> Embedder:
     settings = get_settings()
-    model = settings.embedding_model or DEFAULT_MODELS[settings.embedding_provider]
-    if settings.embedding_provider == "openai":
+    provider = settings.embedding_provider
+    if provider == "openai" and not settings.openai_api_key:
+        # Same graceful fallback as the LLM: keep working, say why in the logs.
+        log.warning("embeddings.no_api_key_fallback_to_hash")
+        provider = "hash"
+    model = settings.embedding_model or DEFAULT_MODELS[provider]
+    if provider == "openai":
         return OpenAIEmbedder(model, settings.openai_api_key)
-    if settings.embedding_provider == "local":
+    if provider == "local":
         return LocalEmbedder(model)
     return HashEmbedder()

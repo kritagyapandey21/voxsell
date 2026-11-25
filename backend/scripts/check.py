@@ -21,7 +21,7 @@ from sqlalchemy import text
 # Minimum rows after seeding (other tenants may add more).
 EXPECTED_ROWS = {
     "tenants": 1, "users": 1, "leads": 20, "notes": 5, "deals": 5,
-    "availability_slots": 100, "appointments": 1,
+    "availability_slots": 100, "appointments": 1, "kb_documents": 3, "kb_chunks": 25,
 }
 
 

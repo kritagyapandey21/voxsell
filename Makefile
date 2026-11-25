@@ -1,4 +1,6 @@
-.PHONY: setup up down migrate seed demo check logs test psql reset
+.PHONY: setup up down migrate seed demo check sim logs test psql reset
+
+PERSONA ?=
 
 setup:            ## create .env from the template if missing
 	@test -f .env || cp .env.example .env
@@ -21,6 +23,9 @@ demo: up migrate seed
 check: up         ## pre-interview check: migrate, alembic check, seed, row counts, /health, pytest
 	docker compose exec -T api python -m scripts.check
 	curl -fsS http://localhost:8000/health && echo
+
+sim:              ## text-only call simulation: make sim  |  make sim PERSONA=skeptical_cfo
+	docker compose exec api python simulate_call.py $(if $(PERSONA),--persona $(PERSONA),--all)
 
 logs:
 	docker compose logs -f api

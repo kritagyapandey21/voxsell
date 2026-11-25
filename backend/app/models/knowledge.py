@@ -18,6 +18,11 @@ from app.models.base import Base, IdMixin, TenantMixin, TimestampMixin
 # Gemini embeddings can be requested at 1536 too.
 EMBEDDING_DIM = 1536
 
+SEARCH_VECTOR_SQL = (
+    "setweight(to_tsvector('english', coalesce(heading, '')), 'A') || "
+    "setweight(to_tsvector('english', content), 'D')"
+)
+
 
 class KbDocument(IdMixin, TenantMixin, TimestampMixin, Base):
     __tablename__ = "kb_documents"
@@ -56,6 +61,6 @@ class KbChunk(IdMixin, TenantMixin, Base):
     # matches "price"->"Pricing" and "integration"->"integrations". The real Hinglish fix
     # is on the query side: the retriever ORs the terms, so filler words like
     # "kitna ... hai" can't veto a match (AND semantics returned 0 hits for every Hinglish query).
-    search_vector: Mapped[str | None] = mapped_column(
-        TSVECTOR, Computed("to_tsvector('english', content)", persisted=True)
-    )
+    # Heading terms get weight A, body terms D: "Growth plan" in a section title outranks
+    # a passing mention of "plan" in some FAQ answer (migration 0003).
+    search_vector: Mapped[str | None] = mapped_column(TSVECTOR, Computed(SEARCH_VECTOR_SQL, persisted=True))

@@ -1,10 +1,13 @@
 # Windows equivalent of the Makefile:  .\dev.ps1 demo
 #   .\dev.ps1 check          full pre-interview check against Docker
 #   .\dev.ps1 check -Local   same, but against DATABASE_URL/REDIS_URL in .env (Neon/Supabase + Upstash)
+#   .\dev.ps1 sim                         run every persona through the text simulator
+#   .\dev.ps1 sim -Persona skeptical_cfo  run one persona
 param(
-    [ValidateSet("setup", "up", "down", "migrate", "seed", "demo", "check", "logs", "test", "psql", "reset")]
+    [ValidateSet("setup", "up", "down", "migrate", "seed", "demo", "check", "sim", "logs", "test", "psql", "reset")]
     [string]$Task = "demo",
-    [switch]$Local
+    [switch]$Local,
+    [string]$Persona = ""
 )
 
 function Invoke-Setup { if (-not (Test-Path .env)) { Copy-Item .env.example .env } }
@@ -36,6 +39,10 @@ switch ($Task) {
     "seed"    { Invoke-Seed }
     "demo"    { Invoke-Up; Invoke-Migrate; Invoke-Seed; Write-Host "VoxSell API is up: http://localhost:8000/docs" }
     "check"   { Invoke-Check }
+    "sim"     {
+        $simArgs = if ($Persona) { @("--persona", $Persona) } else { @("--all") }
+        docker compose exec api python simulate_call.py @simArgs
+    }
     "logs"    { docker compose logs -f api }
     "test"    { docker compose exec api pytest -q }
     "psql"    { docker compose exec db psql -U voxsell voxsell }
