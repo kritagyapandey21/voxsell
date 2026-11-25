@@ -1,0 +1,35 @@
+.PHONY: setup up down migrate seed demo check logs test psql reset
+
+setup:            ## create .env from the template if missing
+	@test -f .env || cp .env.example .env
+
+up: setup         ## build and start all services
+	docker compose up -d --build
+
+down:
+	docker compose down
+
+migrate:          ## apply database migrations
+	docker compose exec api alembic upgrade head
+
+seed:             ## (re)create the demo tenant
+	docker compose exec api python -m scripts.seed
+
+demo: up migrate seed
+	@echo "VoxSell API is up: http://localhost:8000/docs  (health: /health)"
+
+check: up         ## pre-interview check: migrate, alembic check, seed, row counts, /health, pytest
+	docker compose exec -T api python -m scripts.check
+	curl -fsS http://localhost:8000/health && echo
+
+logs:
+	docker compose logs -f api
+
+test:
+	docker compose exec api pytest -q
+
+psql:
+	docker compose exec db psql -U voxsell voxsell
+
+reset:            ## wipe all data volumes
+	docker compose down -v

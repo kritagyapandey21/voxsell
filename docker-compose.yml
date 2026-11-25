@@ -1,0 +1,40 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16  # Postgres 16 with the pgvector extension preinstalled
+    environment:
+      POSTGRES_USER: voxsell
+      POSTGRES_PASSWORD: voxsell
+      POSTGRES_DB: voxsell
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voxsell"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Inside the compose network, services are reached by name, not localhost.
+      DATABASE_URL: postgresql+asyncpg://voxsell:voxsell@db:5432/voxsell
+      REDIS_URL: redis://redis:6379/0
+    ports: ["8000:8000"]
+    volumes: ["./backend:/app"]  # live code reload during development
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+volumes:
+  pgdata:

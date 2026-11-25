@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: voxsell
+          POSTGRES_PASSWORD: voxsell
+          POSTGRES_DB: voxsell
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U voxsell" --health-interval 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql+asyncpg://voxsell:voxsell@localhost:5432/voxsell
+      REDIS_URL: redis://localhost:6379/0
+      # Offline providers: CI never calls paid APIs.
+      LLM_PROVIDER: mock
+      EMBEDDING_PROVIDER: hash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      # migrate -> alembic check (drift fails the build) -> seed -> row counts -> /health -> pytest
+      - run: python -m scripts.check
