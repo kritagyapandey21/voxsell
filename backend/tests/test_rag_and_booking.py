@@ -112,3 +112,20 @@ async def test_booked_slot_is_no_longer_offered(demo_tenant):
         await db.commit()
         offered = await find_open_slots(db, demo_tenant.id, "Asia/Kolkata", limit=10)
     assert slot_id not in {s.id for s in offered}
+
+
+# ---- relevance gate (search tool) ---------------------------------------------
+@pytest.mark.parametrize(("query", "found", "missing"), [
+    ("Do you have a SOC 2 Type II report?", False, ["SOC", "II"]),  # retrieves "Reports": must NOT count as found
+    ("Does CloudBooks integrate with SAP?", False, ["SAP"]),
+    ("GST e-invoicing support", True, []),
+    ("Can I bill US customers in dollars?", True, []),  # "US" is not a key term
+])
+async def test_search_tool_flags_questions_the_kb_cannot_answer(demo_tenant, query, found, missing):
+    from app.agent.state import ConversationState
+    from app.agent.tools import ToolContext, execute_tool
+    state = ConversationState(tenant_id=demo_tenant.id, lead_id=uuid.uuid4(), call_id=uuid.uuid4(), timezone="Asia/Kolkata")
+    async with SessionLocal() as db:
+        _, result = await execute_tool("search_knowledge_base", f'{{"query": "{query}"}}', ToolContext(db=db, state=state))
+    assert result["found"] is found
+    assert result.get("missing_terms", []) == missing

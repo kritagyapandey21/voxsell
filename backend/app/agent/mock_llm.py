@@ -27,7 +27,6 @@ NEED = re.compile(r"mess|manual|spreadsheet|excel|problem|challenge|struggl|erro
 DECISION_MAKER = re.compile(r"i'?m the (founder|owner|ceo|cfo|md|director)|i (make|take) the (call|decision)|i sign off|owner hoon", re.I)
 INFLUENCER = re.compile(r"(ask|check with) my|approval|my (boss|cfo|md|manager)", re.I)
 MONEY = re.compile(r"(?:₹|rs\.?)\s?(\d[\d,]*)", re.I)
-ACRONYM = re.compile(r"\b[A-Z][A-Z0-9]+\b")
 WORDS = re.compile(r"[a-z]{3,}")
 
 
@@ -147,9 +146,8 @@ def _question(text: str) -> str:
 
 
 def _unanswered(question: str, search: dict) -> bool:
-    """Treat as unanswered if nothing was found, or an acronym asked about (SAP, SOC) isn't in any result."""
-    texts = " ".join(r["text"] for r in search.get("results", []))
-    return not search.get("found") or any(a not in texts for a in ACRONYM.findall(question))
+    """The search tool's relevance gate decides (e.g. SAP / SOC 2 not mentioned anywhere -> found: false)."""
+    return not search.get("found")
 
 
 def _best_snippet(question: str, results: list[dict]) -> str:
