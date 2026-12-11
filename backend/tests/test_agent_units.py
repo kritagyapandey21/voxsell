@@ -5,6 +5,7 @@ import pytest
 
 from app.agent.guardrails import figures, ungrounded_figures
 from app.agent.language import detect_language
+from app.agent.prompts import load_prompt
 from app.agent.qualification import BANT, hybrid_score, rule_score
 from app.agent.tools import REGISTRY, execute_tool, tool_schemas
 from app.rag.chunking import MAX_CHARS, chunk_document
@@ -21,6 +22,28 @@ from app.rag.search import keyword_query
 ])
 def test_detect_language(text, expected):
     assert detect_language(text) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("मला Starter plan ची किंमत किती आहे?", "mr"),
+    ("मुझे Starter plan का price बताइए", "hi"),
+    ("Starter plan এর দাম কত?", "bn"),
+    ("Starter plan விலை என்ன?", "ta"),
+    ("Starter plan ధర ఎంత?", "te"),
+    ("Starter plan ની કિંમત કેટલી છે?", "gu"),
+    ("Starter plan ಬೆಲೆ ಎಷ್ಟು?", "kn"),
+    ("Starter plan വില എത്രയാണ്?", "ml"),
+    ("Starter plan ਦੀ ਕੀਮਤ ਕਿੰਨੀ ਹੈ।", "pa"),
+])
+def test_detect_indian_languages(text, expected):
+    assert detect_language(text) == expected
+
+
+def test_every_language_has_all_templates():
+    prompt = load_prompt("agent")
+    codes = set(prompt["languages"])
+    for group in (prompt["greetings"], prompt["returning_greetings"], prompt["recording_notice"], *prompt["fallbacks"].values()):
+        assert set(group) == codes
 
 
 def test_short_utterance_keeps_previous_language():
@@ -89,6 +112,15 @@ def test_all_tools_registered_with_schemas():
     assert expected <= set(REGISTRY)
     for schema in tool_schemas():
         assert schema["function"]["description"] and schema["function"]["parameters"]["type"] == "object"
+
+
+async def test_switch_language_changes_the_call_language():
+    import uuid
+    from app.agent.state import ConversationState
+    from app.agent.tools import ToolContext
+    state = ConversationState(tenant_id=uuid.uuid4(), lead_id=uuid.uuid4(), call_id=uuid.uuid4(), timezone="Asia/Kolkata", language="te")
+    await execute_tool("switch_language", json.dumps({"language": "hi"}), ToolContext(db=None, state=state))
+    assert state.language == "hi"
 
 
 async def test_invalid_tool_args_return_error_instead_of_raising():

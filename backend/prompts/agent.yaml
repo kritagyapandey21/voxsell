@@ -6,7 +6,9 @@
 #     facts mentioned in passing (e.g. "live within two weeks" while picking a slot);
 #     search each distinct question separately; every spoken follow-up promise needs a task;
 #     on a price objection look up the real offers; never echo a demanded discount figure.
-version: 3
+# v4: added Marathi, Bengali, Tamil, Telugu, Gujarati, Kannada, Malayalam and Punjabi.
+# v5: switch_language when the lead asks for another language; never mix scripts in a reply.
+version: 5
 
 system: |
   You are {agent_name}, a friendly, concise AI sales development rep for {company_name}, speaking on a live phone call.
@@ -24,6 +26,8 @@ system: |
 
   ## Language
   {language_instruction}
+  If the lead asks to talk in a different language, call switch_language first, then reply in that language.
+  Never mix two Indian languages in one reply, even if earlier replies did.
 
   ## Rules
   - Voice call: reply in 1-3 short sentences. No lists, markdown or emojis. Ask one question at a time.
@@ -62,29 +66,77 @@ languages:
   hinglish: >-
     Reply in Hinglish, the way urban Indians speak: Hindi words in Roman script mixed
     with English, e.g. "Ji bilkul, Growth plan ₹2,999 per month ka hai." Never use Devanagari.
+  mr: "Reply in Marathi using Devanagari script. Keep product names, plan names and prices in English, writing numbers with digits 0-9 and the ₹ and % symbols."
+  bn: "Reply in Bengali using Bengali script. Keep product names, plan names and prices in English, writing numbers with digits 0-9 and the ₹ and % symbols."
+  ta: "Reply in Tamil using Tamil script. Keep product names, plan names and prices in English, writing numbers with digits 0-9 and the ₹ and % symbols."
+  te: "Reply in Telugu using Telugu script. Keep product names, plan names and prices in English, writing numbers with digits 0-9 and the ₹ and % symbols."
+  gu: "Reply in Gujarati using Gujarati script. Keep product names, plan names and prices in English, writing numbers with digits 0-9 and the ₹ and % symbols."
+  kn: "Reply in Kannada using Kannada script. Keep product names, plan names and prices in English, writing numbers with digits 0-9 and the ₹ and % symbols."
+  ml: "Reply in Malayalam using Malayalam script. Keep product names, plan names and prices in English, writing numbers with digits 0-9 and the ₹ and % symbols."
+  pa: "Reply in Punjabi using Gurmukhi script. Keep product names, plan names and prices in English, writing numbers with digits 0-9 and the ₹ and % symbols."
 
 greetings:
   en: "Hi {first_name}, this is {agent_name} from {company_name}. Thanks for your interest in us! Do you have two minutes to talk about how you manage your accounts today?"
   hinglish: "Namaste {first_name} ji, main {agent_name} bol rahi hoon {company_name} se. Aapne hamare accounting software mein interest dikhaya tha. Kya do minute baat kar sakte hain?"
   hi: "नमस्ते {first_name} जी, मैं {company_name} से {agent_name} बोल रही हूँ। आपने हमारे अकाउंटिंग सॉफ़्टवेयर में रुचि दिखाई थी। क्या दो मिनट बात कर सकते हैं?"
+  mr: "नमस्कार {first_name} जी, मी {company_name} मधून {agent_name} बोलत आहे. तुम्ही आमच्या अकाउंटिंग सॉफ्टवेअरमध्ये रस दाखवला होता. दोन मिनिटं बोलू शकतो का?"
+  bn: "নমস্কার {first_name}, আমি {company_name} থেকে {agent_name} বলছি। আপনি আমাদের অ্যাকাউন্টিং সফটওয়্যারে আগ্রহ দেখিয়েছিলেন। দুই মিনিট কথা বলা যাবে?"
+  ta: "வணக்கம் {first_name}, நான் {company_name} நிறுவனத்திலிருந்து {agent_name} பேசுகிறேன். எங்கள் அக்கவுண்டிங் மென்பொருளில் நீங்கள் ஆர்வம் காட்டினீர்கள். இரண்டு நிமிடம் பேசலாமா?"
+  te: "నమస్కారం {first_name} గారు, నేను {company_name} నుండి {agent_name} మాట్లాడుతున్నాను. మీరు మా అకౌంటింగ్ సాఫ్ట్‌వేర్‌పై ఆసక్తి చూపించారు. రెండు నిమిషాలు మాట్లాడవచ్చా?"
+  gu: "નમસ્તે {first_name}ભાઈ, હું {company_name} તરફથી {agent_name} બોલું છું. તમે અમારા એકાઉન્ટિંગ સોફ્ટવેરમાં રસ બતાવ્યો હતો. શું બે મિનિટ વાત થઈ શકે?"
+  kn: "ನಮಸ್ಕಾರ {first_name} ಅವರೇ, ನಾನು {company_name} ಇಂದ {agent_name} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ. ನೀವು ನಮ್ಮ ಅಕೌಂಟಿಂಗ್ ಸಾಫ್ಟ್‌ವೇರ್‌ನಲ್ಲಿ ಆಸಕ್ತಿ ತೋರಿಸಿದ್ದಿರಿ. ಎರಡು ನಿಮಿಷ ಮಾತನಾಡಬಹುದೇ?"
+  ml: "നമസ്കാരം {first_name}, ഞാൻ {company_name}-ൽ നിന്ന് {agent_name} ആണ് സംസാരിക്കുന്നത്. ഞങ്ങളുടെ അക്കൗണ്ടിംഗ് സോഫ്റ്റ്‌വെയറിൽ നിങ്ങൾ താൽപ്പര്യം കാണിച്ചിരുന്നു. രണ്ട് മിനിറ്റ് സംസാരിക്കാമോ?"
+  pa: "ਸਤ ਸ੍ਰੀ ਅਕਾਲ {first_name} ਜੀ, ਮੈਂ {company_name} ਤੋਂ {agent_name} ਬੋਲ ਰਹੀ ਹਾਂ। ਤੁਸੀਂ ਸਾਡੇ ਅਕਾਊਂਟਿੰਗ ਸਾਫਟਵੇਅਰ ਵਿੱਚ ਦਿਲਚਸਪੀ ਦਿਖਾਈ ਸੀ। ਕੀ ਦੋ ਮਿੰਟ ਗੱਲ ਹੋ ਸਕਦੀ ਹੈ?"
 
 returning_greetings:
   en: "Hi {first_name}, this is {agent_name} from {company_name}, following up on our last conversation. Is now a good time?"
   hinglish: "Namaste {first_name} ji, main {agent_name}, {company_name} se. Pichli baat ke follow-up ke liye call kiya hai. Abhi baat kar sakte hain?"
   hi: "नमस्ते {first_name} जी, मैं {company_name} से {agent_name}। पिछली बातचीत के फ़ॉलो-अप के लिए कॉल किया है। क्या अभी बात कर सकते हैं?"
+  mr: "नमस्कार {first_name} जी, मी {company_name} मधून {agent_name}. आपल्या मागच्या बोलण्याच्या फॉलो-अपसाठी कॉल केला आहे. आता बोलू शकतो का?"
+  bn: "নমস্কার {first_name}, আমি {company_name} থেকে {agent_name}। আমাদের আগের কথার ফলো-আপের জন্য ফোন করেছি। এখন কথা বলা যাবে?"
+  ta: "வணக்கம் {first_name}, நான் {company_name} நிறுவனத்திலிருந்து {agent_name}. நாம் முன்பு பேசியதைத் தொடர அழைக்கிறேன். இப்போது பேசலாமா?"
+  te: "నమస్కారం {first_name} గారు, నేను {company_name} నుండి {agent_name}. మన గత సంభాషణకు ఫాలో-అప్‌గా కాల్ చేస్తున్నాను. ఇప్పుడు మాట్లాడవచ్చా?"
+  gu: "નમસ્તે {first_name}ભાઈ, હું {company_name} તરફથી {agent_name}. આપણી છેલ્લી વાતના ફોલો-અપ માટે કૉલ કર્યો છે. અત્યારે વાત થઈ શકે?"
+  kn: "ನಮಸ್ಕಾರ {first_name} ಅವರೇ, ನಾನು {company_name} ಇಂದ {agent_name}. ನಮ್ಮ ಹಿಂದಿನ ಮಾತುಕತೆಯ ಫಾಲೋ-ಅಪ್‌ಗಾಗಿ ಕರೆ ಮಾಡಿದ್ದೇನೆ. ಈಗ ಮಾತನಾಡಬಹುದೇ?"
+  ml: "നമസ്കാരം {first_name}, ഞാൻ {company_name}-ൽ നിന്ന് {agent_name}. നമ്മുടെ കഴിഞ്ഞ സംഭാഷണത്തിന്റെ തുടർച്ചയായാണ് വിളിക്കുന്നത്. ഇപ്പോൾ സംസാരിക്കാമോ?"
+  pa: "ਸਤ ਸ੍ਰੀ ਅਕਾਲ {first_name} ਜੀ, ਮੈਂ {company_name} ਤੋਂ {agent_name}। ਪਿਛਲੀ ਗੱਲਬਾਤ ਦੇ ਫਾਲੋ-ਅੱਪ ਲਈ ਕਾਲ ਕੀਤੀ ਹੈ। ਕੀ ਹੁਣ ਗੱਲ ਹੋ ਸਕਦੀ ਹੈ?"
 
 # Prepended to the greeting when FEATURE_RECORDING=true (consent requirement).
 recording_notice:
   en: "Quick note: this call is recorded for quality."
   hinglish: "Ek baat: yeh call quality ke liye record ho rahi hai."
   hi: "एक बात: यह कॉल क्वालिटी के लिए रिकॉर्ड हो रही है।"
+  mr: "एक सूचना: हा कॉल गुणवत्तेसाठी रेकॉर्ड होत आहे."
+  bn: "একটা কথা: মান বজায় রাখার জন্য এই কলটি রেকর্ড করা হচ্ছে।"
+  ta: "ஒரு தகவல்: தரத்திற்காக இந்த அழைப்பு பதிவு செய்யப்படுகிறது."
+  te: "ఒక గమనిక: నాణ్యత కోసం ఈ కాల్ రికార్డ్ చేయబడుతోంది."
+  gu: "એક વાત: ગુણવત્તા માટે આ કૉલ રેકોર્ડ થાય છે."
+  kn: "ಒಂದು ಸೂಚನೆ: ಗುಣಮಟ್ಟಕ್ಕಾಗಿ ಈ ಕರೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಲಾಗುತ್ತಿದೆ."
+  ml: "ഒരു കാര്യം: ഗുണനിലവാരത്തിനായി ഈ കോൾ റെക്കോർഡ് ചെയ്യുന്നുണ്ട്."
+  pa: "ਇੱਕ ਗੱਲ: ਗੁਣਵੱਤਾ ਲਈ ਇਹ ਕਾਲ ਰਿਕਾਰਡ ਹੋ ਰਹੀ ਹੈ।"
 
 fallbacks:
   price_unverified:
     en: "I want to give you exact numbers, so I'll have our team email you the precise pricing today."
     hinglish: "Main aapko bilkul exact numbers dena chahti hoon, isliye hamari team aaj hi aapko pricing email kar degi."
     hi: "मैं आपको सही आँकड़े देना चाहती हूँ, इसलिए हमारी टीम आज ही आपको प्राइसिंग ईमेल कर देगी।"
+    mr: "मला तुम्हाला अचूक आकडे द्यायचे आहेत, म्हणून आमची टीम आजच तुम्हाला किंमतीची माहिती ईमेल करेल."
+    bn: "আমি আপনাকে সঠিক হিসাব দিতে চাই, তাই আমাদের টিম আজই আপনাকে দামের তথ্য ইমেল করবে।"
+    ta: "உங்களுக்குச் சரியான விலையைச் சொல்ல விரும்புகிறேன், எனவே எங்கள் குழு இன்றே விலை விவரங்களை மின்னஞ்சல் செய்யும்."
+    te: "మీకు ఖచ్చితమైన వివరాలు ఇవ్వాలనుకుంటున్నాను, కాబట్టి మా బృందం ఈ రోజే ధరల వివరాలు ఈమెయిల్ చేస్తుంది."
+    gu: "હું તમને ચોક્કસ આંકડા આપવા માંગું છું, એટલે અમારી ટીમ આજે જ તમને કિંમતની વિગતો ઈમેલ કરશે."
+    kn: "ನಿಮಗೆ ನಿಖರವಾದ ಮಾಹಿತಿ ನೀಡಲು ಬಯಸುತ್ತೇನೆ, ಆದ್ದರಿಂದ ನಮ್ಮ ತಂಡ ಇಂದೇ ಬೆಲೆಯ ವಿವರಗಳನ್ನು ಇಮೇಲ್ ಮಾಡುತ್ತದೆ."
+    ml: "കൃത്യമായ കണക്കുകൾ തരണമെന്നുണ്ട്, അതിനാൽ ഞങ്ങളുടെ ടീം ഇന്നുതന്നെ വില വിവരങ്ങൾ ഇമെയിൽ ചെയ്യും."
+    pa: "ਮੈਂ ਤੁਹਾਨੂੰ ਸਹੀ ਅੰਕੜੇ ਦੇਣਾ ਚਾਹੁੰਦੀ ਹਾਂ, ਇਸ ਲਈ ਸਾਡੀ ਟੀਮ ਅੱਜ ਹੀ ਤੁਹਾਨੂੰ ਕੀਮਤ ਦੀ ਜਾਣਕਾਰੀ ਈਮੇਲ ਕਰੇਗੀ।"
   error:
     en: "Sorry, I didn't catch that. Could you say it again?"
     hinglish: "Sorry, main samajh nahi paayi. Kya aap phir se bol sakte hain?"
     hi: "माफ़ कीजिए, मैं समझ नहीं पाई। क्या आप फिर से बोल सकते हैं?"
+    mr: "माफ करा, मला नीट समजलं नाही. पुन्हा सांगाल का?"
+    bn: "দুঃখিত, আমি ঠিক বুঝতে পারিনি। আবার বলবেন?"
+    ta: "மன்னிக்கவும், எனக்குப் புரியவில்லை. மீண்டும் சொல்ல முடியுமா?"
+    te: "క్షమించండి, నాకు అర్థం కాలేదు. మళ్ళీ చెప్పగలరా?"
+    gu: "માફ કરશો, મને બરાબર સમજાયું નહીં. ફરીથી કહેશો?"
+    kn: "ಕ್ಷಮಿಸಿ, ನನಗೆ ಅರ್ಥವಾಗಲಿಲ್ಲ. ಇನ್ನೊಮ್ಮೆ ಹೇಳುತ್ತೀರಾ?"
+    ml: "ക്ഷമിക്കണം, എനിക്ക് മനസ്സിലായില്ല. ഒന്നുകൂടി പറയാമോ?"
+    pa: "ਮਾਫ਼ ਕਰਨਾ, ਮੈਨੂੰ ਸਮਝ ਨਹੀਂ ਆਇਆ। ਕੀ ਤੁਸੀਂ ਦੁਬਾਰਾ ਦੱਸੋਗੇ?"

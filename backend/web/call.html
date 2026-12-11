@@ -32,12 +32,22 @@
 <main>
   <div class="controls">
     <select id="lead"></select>
-    <select id="lang" title="Speech recognition language">
+    <select id="lang" title="Call language">
       <option value="en-IN">English / Hinglish (en-IN)</option>
-      <option value="hi-IN">Hindi (hi-IN)</option>
+      <option value="hi-IN">Hindi · हिन्दी</option>
+      <option value="mr-IN">Marathi · मराठी</option>
+      <option value="bn-IN">Bengali · বাংলা</option>
+      <option value="ta-IN">Tamil · தமிழ்</option>
+      <option value="te-IN">Telugu · తెలుగు</option>
+      <option value="gu-IN">Gujarati · ગુજરાતી</option>
+      <option value="kn-IN">Kannada · ಕನ್ನಡ</option>
+      <option value="ml-IN">Malayalam · മലയാളം</option>
+      <option value="pa-IN">Punjabi · ਪੰਜਾਬੀ</option>
     </select>
     <button id="start">Start call</button>
     <button id="end" class="end" disabled>End call</button>
+    <label title="Only with headphones: otherwise the mic hears the agent and it interrupts itself">
+      <input type="checkbox" id="bargein"> I'm on headphones (allow interrupting)</label>
   </div>
   <div id="status">Pick a lead and press Start call. Use Chrome or Edge and allow the microphone.</div>
   <div id="transcript"></div>
@@ -49,6 +59,9 @@
 const $ = (id) => document.getElementById(id);
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let callId = null, rec = null, speaking = false, spokenText = "", busy = false, language = "en";
+let micPaused = false, utterance = null, watchdog = null, leadLanguages = {}, player = null;
+// Languages spoken with Sarvam's voice (via our server). The rest use the browser's voice.
+const SERVER_VOICE = ["mr", "bn", "ta", "te", "gu", "kn", "ml", "pa"];
 
 async function api(path, body) {
   const res = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
@@ -73,15 +86,79 @@ function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt
 function setStatus(text, live = false) { $("status").textContent = text; $("status").className = live ? "live" : ""; }
 
 // ---- text-to-speech -----------------------------------------------------------
-function speak(text) {
+const findVoice = (locale) => speechSynthesis.getVoices().find(v => v.lang.replace("_", "-") === locale);
+
+// Many machines have no Punjabi, Tamil etc. voice. Indian scripts share one Unicode layout, so we can
+// rewrite the text in Devanagari and let the Hindi voice read it: same words, Hindi accent.
+const SCRIPT_BASE = {bn: 0x0980, pa: 0x0A00, gu: 0x0A80, ta: 0x0B80, te: 0x0C00, kn: 0x0C80, ml: 0x0D00};
+function toDevanagari(text, base) {
+  if (base === 0x0A00) {   // Gurmukhi signs with no direct Devanagari twin
+    text = text.replace(/\u0A71([\u0A15-\u0A39\u0A59-\u0A5E])/g, "$1\u0A4D$1")  // addak: double the consonant
+               .replace(/\u0A70/g, "\u0A02")                                     // tippi: nasal dot
+               .replace(/\u0A38\u0A3C/g, "\u0A36");                              // sha
+  }
+  return Array.from(text, c => {
+    const n = c.codePointAt(0);
+    return n >= base && n < base + 0x80 ? String.fromCodePoint(n - base + 0x0900) : c;
+  }).join("");
+}
+
+function stopSpeaking() {
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = language === "hi" ? "hi-IN" : "en-IN";
-  const voice = speechSynthesis.getVoices().find(v => v.lang === u.lang);
+  if (player) { player.pause(); player = null; }
+  utterance = null; speaking = false; clearTimeout(watchdog);
+}
+
+async function speak(text) {
+  stopSpeaking();
+  const mine = {};   // identifies this line, so a newer one can take over
+  utterance = mine;
+  // Without headphones the mic hears the speakers, so stop listening until the agent has finished.
+  if (!$("bargein").checked) { micPaused = true; if (rec) rec.abort(); showInterim(""); }
+  const done = () => {
+    if (utterance !== mine) return;   // an older line that was cancelled by a newer one
+    utterance = null; speaking = false; clearTimeout(watchdog);
+    setTimeout(resumeMic, 400);       // let the tail of the audio die away
+  };
+
+  if (SERVER_VOICE.includes(language) && callId) {
+    watchdog = setTimeout(done, 60000);
+    try {
+      const res = await fetch(`/api/calls/${callId}/speech`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})});
+      if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+      const url = URL.createObjectURL(await res.blob());
+      if (utterance !== mine) return;
+      player = new Audio(url);
+      player.onended = player.onerror = () => { URL.revokeObjectURL(url); done(); };
+      speaking = true; spokenText = text.toLowerCase();
+      await player.play();
+      return;
+    } catch (err) {
+      console.warn("Sarvam voice failed, using the browser voice:", err);
+      if (utterance !== mine) return;
+      clearTimeout(watchdog);
+    }
+  }
+
+  let locale = ["en", "hinglish"].includes(language) ? "en-IN" : `${language}-IN`;
+  let voice = findVoice(locale), spoken = text;
+  if (!voice && (language === "mr" || SCRIPT_BASE[language]) && findVoice("hi-IN")) {
+    locale = "hi-IN"; voice = findVoice(locale);
+    if (SCRIPT_BASE[language]) spoken = toDevanagari(text, SCRIPT_BASE[language]);
+  }
+  const u = new SpeechSynthesisUtterance(spoken);
+  u.lang = locale;
   if (voice) u.voice = voice;
   u.onstart = () => { speaking = true; spokenText = text.toLowerCase(); };
-  u.onend = u.onerror = () => { speaking = false; };
+  u.onend = u.onerror = done;
+  watchdog = setTimeout(done, 5000 + text.length * 120);  // some browsers never fire onend
   speechSynthesis.speak(u);
+}
+
+function resumeMic() {
+  if (utterance || !micPaused) return;
+  micPaused = false;
+  if (callId && rec) { try { rec.start(); } catch (_) {} }
 }
 
 // The mic can hear the speakers. Ignore recognised text that is mostly the agent's own words.
@@ -99,19 +176,27 @@ function startListening() {
   rec.continuous = true;
   rec.interimResults = true;
   rec.onresult = (e) => {
+    if (micPaused) return;
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const text = e.results[i][0].transcript.trim();
       if (!text || isEcho(text)) continue;
       if (speaking && text.split(/\s+/).length >= 2) {   // barge-in: the lead talks over the agent
-        speechSynthesis.cancel(); speaking = false;
+        stopSpeaking();
         setStatus("⟂ Barge-in: agent stopped talking, listening…", true);
       }
       if (e.results[i].isFinal) { showInterim(""); sendTurn(text); } else { showInterim(text); }
     }
   };
-  rec.onend = () => { if (callId) { try { rec.start(); } catch (_) {} } };  // keep listening for the whole call
-  rec.onerror = (e) => { if (e.error !== "no-speech") setStatus(`Mic: ${e.error}`); };
-  rec.start();
+  rec.onend = () => { if (callId && !micPaused) { try { rec.start(); } catch (_) {} } };  // keep listening for the whole call
+  rec.onerror = (e) => { if (e.error !== "no-speech" && e.error !== "aborted") setStatus(`Mic: ${e.error}`); };
+  if (!micPaused) rec.start();
+}
+
+// Keep the dropdown and the microphone in step with the language the call is now in.
+function syncLanguage(code) {
+  const locale = ["en", "hinglish"].includes(code) ? "en-IN" : `${code}-IN`;
+  $("lang").value = locale;
+  if (rec && rec.lang !== locale) { rec.lang = locale; rec.abort(); }  // onend / resumeMic restarts it
 }
 
 // ---- call flow ----------------------------------------------------------------
@@ -119,13 +204,21 @@ async function startCall() {
   $("start").disabled = true;
   setStatus("Connecting…");
   try {
-    const r = await api("/api/calls/start", {lead_id: $("lead").value});
+    // English / Hinglish keeps the lead's own preference between the two; any other choice sets the language.
+    const picked = $("lang").value.split("-")[0];
+    const saved = leadLanguages[$("lead").value];
+    const chosen = picked !== "en" ? picked : (["en", "hinglish"].includes(saved) ? saved : "en");
+    const r = await api("/api/calls/start", {lead_id: $("lead").value, language: chosen});
+    leadLanguages[$("lead").value] = r.language;
     callId = r.call_id; language = r.language;
     $("transcript").innerHTML = "";
     addLine("agent", r.text, `call ${callId.slice(0, 8)} · greeting is templated (0 ms model latency)`);
     speak(r.text);
     $("end").disabled = $("typed").disabled = $("send").disabled = false;
-    setStatus("● Live: speak any time (you can interrupt the agent).", true);
+    const wanted = picked === "en" ? null : `${picked}-IN`;
+    setStatus(!wanted || SERVER_VOICE.includes(picked) || findVoice(wanted) ? "● Live: speak after the agent finishes."
+      : findVoice("hi-IN") ? "● Live. No native voice for this language here, so Aria speaks it with the Hindi voice."
+      : "● Live, but this browser has no voice for that language, so you may not hear Aria.", true);
     startListening();
   } catch (err) { setStatus(`Could not start: ${err.message}`); $("start").disabled = false; }
 }
@@ -139,6 +232,7 @@ async function sendTurn(text) {
   try {
     const r = await api(`/api/calls/${callId}/turn`, {text});
     const rtt = Math.round(performance.now() - t0);
+    if (r.language !== language) syncLanguage(r.language);
     language = r.language;
     const l = r.latency || {};
     const meta = [`round trip ${rtt} ms`, l.first_speech_ms != null ? `first word ${l.first_speech_ms} ms` : null,
@@ -146,7 +240,7 @@ async function sendTurn(text) {
                   `stage ${r.stage} · BANT ${r.bant_score} · lang ${r.language}`].filter(Boolean).join(" · ");
     addLine("agent", r.text, meta);
     speak(r.text);
-    setStatus("● Live: speak any time (you can interrupt the agent).", true);
+    setStatus("● Live: speak after the agent finishes.", true);
     if (r.ended) setTimeout(endCall, 2500);
   } catch (err) { setStatus(`Turn failed: ${err.message}`, true); }
   busy = false;
@@ -163,12 +257,14 @@ async function endCall() {
 }
 
 $("start").onclick = startCall;
+$("lang").onchange = () => { if (callId) syncLanguage($("lang").value.split("-")[0]); };
 $("end").onclick = endCall;
 $("send").onclick = () => { const t = $("typed").value.trim(); if (t) { $("typed").value = ""; sendTurn(t); } };
 $("typed").onkeydown = (e) => { if (e.key === "Enter") $("send").onclick(); };
 speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
 
 api("/api/leads").then(leads => {
+  leadLanguages = Object.fromEntries(leads.map(l => [l.id, l.language]));
   $("lead").innerHTML = leads.map(l => `<option value="${l.id}">${escapeHtml(l.name)} · ${escapeHtml(l.company || "")} · ${l.language}</option>`).join("");
   const params = new URLSearchParams(location.search);
   if (params.get("lead")) $("lead").value = params.get("lead");

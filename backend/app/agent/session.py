@@ -53,11 +53,16 @@ class AgentSession:
 
     # ------------------------------------------------------------------ lifecycle
     @classmethod
-    async def start(cls, tenant_id: uuid.UUID, lead_id: uuid.UUID, *, channel: str = "web", llm: LLM | None = None) -> "AgentSession":
+    async def start(
+        cls, tenant_id: uuid.UUID, lead_id: uuid.UUID, *, channel: str = "web", llm: LLM | None = None,
+        language: str | None = None,
+    ) -> "AgentSession":
         llm = llm or get_llm()
         now = datetime.now(timezone.utc)
         async with SessionLocal() as db:
             lead_ctx = await load_lead_context(db, tenant_id, lead_id)
+            if language:  # the caller picked one; otherwise use the lead's saved preference
+                lead_ctx.language = language
             call = Call(
                 tenant_id=tenant_id, lead_id=lead_id, channel=channel, status=CallStatus.IN_PROGRESS,
                 started_at=now, language=lead_ctx.language,

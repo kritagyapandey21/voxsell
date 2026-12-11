@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     deepgram_api_key: str = ""
     cartesia_api_key: str = ""
     elevenlabs_api_key: str = ""
+    sarvam_api_key: str = ""  # natural voices for Indian languages (app/voice.py)
+    sarvam_speaker: str = "priya"
 
     # --- Auth (Phase 5) ---
     jwt_secret: str = "change-me-in-prod"

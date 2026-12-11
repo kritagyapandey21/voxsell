@@ -66,6 +66,19 @@ class EndCallArgs(BaseModel):
     reason: Literal["completed", "not_interested", "call_back_later", "wrong_person"] = "completed"
 
 
+class SwitchLanguageArgs(BaseModel):
+    language: Literal["en", "hinglish", "hi", "mr", "bn", "ta", "te", "gu", "kn", "ml", "pa"] = Field(
+        description="en English, hinglish, hi Hindi, mr Marathi, bn Bengali, ta Tamil, te Telugu, "
+                    "gu Gujarati, kn Kannada, ml Malayalam, pa Punjabi"
+    )
+
+
+@tool("Switch the call to another language when the lead asks to speak in it.")
+async def switch_language(args: SwitchLanguageArgs, ctx: ToolContext) -> dict:
+    ctx.state.language = args.language
+    return {"switched_to": args.language, "next": "Reply entirely in this language."}
+
+
 @tool("End the call, only after the lead has said goodbye or has nothing more to discuss.")
 async def end_call(args: EndCallArgs, ctx: ToolContext) -> dict:
     # Deterministic guard on top of the prompt rule: hanging up in the same turn as a booking

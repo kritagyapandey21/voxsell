@@ -8,12 +8,14 @@ Live sessions are held in memory: fine for one API process. At scale, a call is 
 to one voice worker (LiveKit dispatch) and state can be snapshotted to Redis.
 """
 import uuid
+from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pydantic import BaseModel
 
 from app.agent.session import AgentSession
 from app.api.deps import current_tenant_id
+from app.voice import SpeechUnavailable, synthesize
 from app.workers.post_call import analyze_call
 
 router = APIRouter(prefix="/api/calls", tags=["calls"])
@@ -22,6 +24,7 @@ SESSIONS: dict[uuid.UUID, AgentSession] = {}
 
 class StartCall(BaseModel):
     lead_id: uuid.UUID
+    language: Literal["en", "hinglish", "hi", "mr", "bn", "ta", "te", "gu", "kn", "ml", "pa"] | None = None
 
 
 class Turn(BaseModel):
@@ -38,7 +41,7 @@ def _session(call_id: uuid.UUID) -> AgentSession:
 @router.post("/start")
 async def start_call(body: StartCall, tenant_id: uuid.UUID = Depends(current_tenant_id)) -> dict:
     try:
-        session = await AgentSession.start(tenant_id, body.lead_id, channel="web")
+        session = await AgentSession.start(tenant_id, body.lead_id, channel="web", language=body.language)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     greeting = await session.greet()
@@ -59,6 +62,17 @@ async def take_turn(call_id: uuid.UUID, body: Turn) -> dict:
         "latency": reply.latency,
         "tools": [event["tool"] for event in reply.tool_events],
     }
+
+
+@router.post("/{call_id}/speech")
+async def speech(call_id: uuid.UUID, body: Turn) -> Response:
+    """Audio for one agent line. Only for live calls, so it can't be used as an open TTS proxy."""
+    session = _session(call_id)
+    try:
+        audio = await synthesize(body.text, session.state.language)
+    except SpeechUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc  # the browser falls back to its own voice
+    return Response(audio, media_type="audio/mpeg")
 
 
 @router.post("/{call_id}/end")

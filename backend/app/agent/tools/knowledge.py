@@ -32,7 +32,7 @@ def missing_key_terms(query: str, hits: list[SearchHit]) -> list[str]:
 
 class SearchArgs(BaseModel):
     query: str = Field(
-        description="Search query in English, even if the lead speaks Hindi/Hinglish. One topic per search; "
+        description="Search query in English, even if the lead speaks Hinglish or an Indian language. One topic per search; "
                     "keep product names and acronyms exactly (e.g. 'SAP integration', 'Growth plan price')."
     )
 
